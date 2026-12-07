@@ -225,6 +225,10 @@ class _KvStreamTimingMixin:
             info["ram_a_usage"] = usage
         if info:
             chunk.generation_info = info
+        # Chunk aggregation preserves response metadata but can drop provider fields.
+        kv_transfer_params = getattr(chunk.message, "kv_transfer_params", None)
+        if kv_transfer_params is not None:
+            chunk.message.response_metadata["kv_transfer_params"] = kv_transfer_params
         return chunk
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs):
