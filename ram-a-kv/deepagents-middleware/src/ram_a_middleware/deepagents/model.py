@@ -409,12 +409,25 @@ def model_request_id(request):
 
 
 def cache_hashes_from_response(_context, response):
-    for message in response.result:
-        transfer = message.response_metadata.get("kv_transfer_params")
-        if transfer is not None:
+    """Find KV parameters in the structured data retained by the model adapter."""
+    from pydantic import BaseModel
+
+    pending = [response.structured_response]
+    for message in reversed(response.result):
+        if isinstance(message, AIMessage):
+            pending.append(message)
+        pending.append(message.response_metadata)
+
+    while pending:
+        item = pending.pop()
+        if (transfer := _KvResponseChatOpenAI._field(item, "kv_transfer_params")) is not None:
             if not isinstance(transfer, Mapping):
                 raise ValueError("kv_transfer_params must be an object")
             return transfer.get("hash_keys")
+        if isinstance(item, (Mapping, BaseModel)):
+            pending.extend(reversed(dict(item).values()))
+        elif isinstance(item, (list, tuple)):
+            pending.extend(reversed(item))
     return None
 
 
