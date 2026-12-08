@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 actrail-kv-sdk-contracts = { path = "../contracts" }
-config-contract.workspace = true
+toml-config-fill.workspace = true
 actrail-kv-storage.workspace = true
 actrail-kv-settings.workspace = true
 same-file.workspace = true

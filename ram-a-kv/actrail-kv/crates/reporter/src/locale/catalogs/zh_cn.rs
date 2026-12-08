@@ -11,7 +11,7 @@ const COMMON: &[(&str, &str)] = &[
     ),
     (
         "limitations",
-        "本报告基于可观察 HTTP payload 的结构代理，不代表真实 Token、KV 命中率或成本收益。",
+        "展示请求前缀的复用情况，以及影响复用的上下文结构问题。",
     ),
     ("back_to_top_k", "↑ 返回 Top K"),
     ("role", "role"),
@@ -23,7 +23,7 @@ const PREFIX_REUSE: &[(&str, &str)] = &[
     ("section_title", "结构复用率"),
     (
         "scope",
-        "口径：会话内相邻请求对的公共前缀字节 / 上下文总字节。这是结构代理，不是真实 KV 命中率，也不代表 Token 或金额收益。",
+        "结构复用率 = 会话内相邻请求对的公共前缀字节合计 / 每对后一条请求的上下文字节合计。",
     ),
     ("metric_header", "指标"),
     ("value_header", "数值"),
@@ -51,12 +51,12 @@ const PREFIX_REUSE: &[(&str, &str)] = &[
     ),
     (
         "below_target",
-        "距目标 {distance} 个百分点；补完已知结构问题后到 {potential}%，仍差 {remaining} 个百分点。剩余 {new_content}% 的上下文是每轮新增内容，按前缀缓存口径不可复用——要再往上走需要减少每轮新增量，而不是继续调整内容顺序。覆盖 {sessions} 个会话的 {pairs} 个相邻请求对。",
+        "距目标 {distance} 个百分点。修复已知结构问题后的上界为 {potential}%，仍差 {remaining} 个百分点。覆盖 {sessions} 个会话的 {pairs} 个相邻请求对。",
     ),
     ("cross_title", "结构代理 vs 真实命中"),
     (
         "cross_intro",
-        "结构复用率按字节口径（公共前缀 / 上下文），真实命中率按 token 口径（cached / prompt）；两者口径不同，只用来判断方向是否一致，不表示两者应当相等。估算口径的请求不参与对比。",
+        "结构复用率按字节计算：公共前缀 / 上下文。真实命中率按 token 计算：上游 usage 的 cached 合计 / prompt 合计。",
     ),
     (
         "estimated_only",
@@ -79,7 +79,7 @@ const TOP_K: &[(&str, &str)] = &[
     ("section_title", "Top K"),
     (
         "intro",
-        "按 `top_k[]` 的得分序排列（score → 受影响请求数 → 被阻断稳定字节 → 缺陷 ID）；每行给出位置、被阻断稳定字节与建议动作，可跳到下面的证据。被阻断稳定字节是结构代理，不代表真实 Token、KV miss 或金额收益。",
+        "按 `top_k[]` 的得分序排列。每行列出问题位置和建议动作，点击缺陷可查看证据。",
     ),
     ("empty", "本次未发现上下文结构缺陷。"),
     ("rank_header", "排名"),
@@ -149,7 +149,7 @@ const SESSIONS: &[(&str, &str)] = &[
     ("abandoned", "废弃前缀"),
     (
         "note",
-        "上下文压缩、subagent 创建或任务切换都可能触发刷新；这些是 KVC 前缀废弃风险，不自动判定为错误，由用户确认是否接受。",
+        "上下文压缩、子任务创建或任务切换都可能触发刷新。",
     ),
     ("endpoints", "端点"),
     ("models", "模型"),

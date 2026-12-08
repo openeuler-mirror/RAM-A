@@ -1,7 +1,7 @@
 //! 递归组合各分析子模块配置，作为执行与结果快照的共同类型。
 use anyhow::{ensure, Result};
-use config_contract::{Config, RootConfig};
 use serde::Serialize;
+use toml_config_fill::{Config, RootConfig};
 pub mod corpus;
 pub use corpus::CorpusConfig;
 pub mod projection;

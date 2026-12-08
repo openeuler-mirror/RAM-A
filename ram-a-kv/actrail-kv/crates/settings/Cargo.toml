@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-config-contract.workspace = true
+toml-config-fill.workspace = true
 anyhow.workspace = true
 fs2 = "0.4"
 same-file.workspace = true
@@ -18,6 +18,14 @@ tempfile.workspace = true
 [[test]]
 name = "completion"
 path = "../../tests/integration/settings/completion.rs"
+
+[[test]]
+name = "config_contract"
+path = "../../tests/integration/contracts/config.rs"
+
+[[test]]
+name = "config_derive"
+path = "../../tests/integration/contracts/config/derive.rs"
 
 [lints]
 workspace = true

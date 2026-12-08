@@ -7,7 +7,7 @@ pub enum ReportFormat {
     Markdown,
 }
 
-impl config_contract::ConfigField for ReportFormat {
+impl toml_config_fill::ConfigField for ReportFormat {
     type Overrides = Self;
 }
 

@@ -11,7 +11,7 @@ const COMMON: &[(&str, &str)] = &[
     ),
     (
         "limitations",
-        "This report uses observable HTTP payload structure as a proxy. It does not represent actual tokens, KV hit rates, latency, or cost savings.",
+        "Shows request prefix reuse and the context structure issues that affect it.",
     ),
     ("back_to_top_k", "↑ Back to Top K"),
     ("role", "role"),
@@ -23,7 +23,7 @@ const PREFIX_REUSE: &[(&str, &str)] = &[
     ("section_title", "Structural Reuse Rate"),
     (
         "scope",
-        "Basis: common-prefix bytes between adjacent requests in a session divided by total context bytes. This is a structural proxy, not a real KV hit rate or a token/monetary benefit.",
+        "Structural reuse = total common-prefix bytes across adjacent request pairs in a session / total context bytes of the later request in each pair.",
     ),
     ("metric_header", "Metric"),
     ("value_header", "Value"),
@@ -51,12 +51,12 @@ const PREFIX_REUSE: &[(&str, &str)] = &[
     ),
     (
         "below_target",
-        "{distance} percentage points below target; resolving known structure issues reaches {potential}% and remains {remaining} points short. The remaining {new_content}% is new content per turn and is not reusable under prefix caching. Reducing per-turn additions is required rather than further content reordering. Covering {sessions} sessions and {pairs} adjacent request pairs.",
+        "{distance} percentage points below target. The upper bound after resolving known structure issues is {potential}%, still {remaining} points short. Covering {sessions} sessions and {pairs} adjacent request pairs.",
     ),
     ("cross_title", "Structural Proxy vs Real Hit Rate"),
     (
         "cross_intro",
-        "Structural reuse uses bytes (common prefix / context), while real hit rate uses tokens (cached / prompt). The measures differ and only indicate direction; they are not expected to be equal. Estimated-basis requests are excluded.",
+        "Structural reuse uses bytes: common prefix / context. Real hit rate uses tokens: total cached / total prompt from upstream usage.",
     ),
     (
         "estimated_only",
@@ -79,7 +79,7 @@ const TOP_K: &[(&str, &str)] = &[
     ("section_title", "Top K"),
     (
         "intro",
-        "Ordered by `top_k[]` (score → affected requests → blocked stable bytes → defect ID). Each row gives the location, blocked stable bytes, and recommended action with a link to evidence. Blocked stable bytes are a structural proxy, not real tokens, KV misses, or monetary impact.",
+        "Ordered by score in `top_k[]`. Each row lists the problem location and recommended action. Follow the defect link to view evidence.",
     ),
     ("empty", "No structural context defects were found."),
     ("rank_header", "Rank"),
@@ -149,7 +149,7 @@ const SESSIONS: &[(&str, &str)] = &[
     ("abandoned", "Abandoned prefix"),
     (
         "note",
-        "Context compaction, subagent creation, and task switches may all trigger refreshes. These are KVC prefix discard risks, not automatic errors; the user decides whether they are acceptable.",
+        "Context compaction, subagent creation, and task switches may trigger refreshes.",
     ),
     ("endpoints", "Endpoints"),
     ("models", "Models"),

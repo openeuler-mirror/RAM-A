@@ -1,7 +1,7 @@
 //! ProjectionConfig 的字段、默认值与业务约束。
 use anyhow::{ensure, Result};
-use config_contract::Config;
 use serde::Serialize;
+use toml_config_fill::Config;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Config)]
 #[serde(default)]

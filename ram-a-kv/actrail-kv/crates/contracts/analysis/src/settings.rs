@@ -1,8 +1,8 @@
 //! 分析命令的配置段、时间区间和会话筛选配置。
 use crate::AnalyzeConfig;
-use config_contract::{Config, RootConfig};
 use serde::Serialize;
 use std::{num::NonZeroUsize, path::PathBuf};
+use toml_config_fill::{Config, RootConfig};
 
 #[derive(Clone, Debug, Serialize, Config)]
 #[serde(default)]

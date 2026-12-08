@@ -176,7 +176,7 @@ async fn ndjson_inherits_the_default_age_and_limits_files_removed_per_cleanup() 
 
     let path = directory.path().join("storage.toml");
     let mut document: Value =
-        config_contract::toml_edit::de::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        toml_config_fill::toml_edit::de::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     document["storage"]["retention"] = json!({"max_age_seconds": 60});
     document["storage"]["backends"]["ndjson"]["retention"] =
         json!({"cleanup_interval_seconds": 3600, "max_segments_per_cleanup": 1});
@@ -441,7 +441,7 @@ fn physical_count(directory: &Path, backend: &str) -> usize {
 
 // 将测试配置展开为与配置文件示例一致的 TOML 表。
 fn toml_document(value: &Value) -> String {
-    use config_contract::toml_edit::{DocumentMut, Item, Value as TomlValue};
+    use toml_config_fill::toml_edit::{DocumentMut, Item, Value as TomlValue};
     fn expand(item: &mut Item) {
         if let Item::Value(TomlValue::InlineTable(table)) = item {
             *item = Item::Table(table.clone().into_table());
@@ -452,7 +452,7 @@ fn toml_document(value: &Value) -> String {
             }
         }
     }
-    let text = config_contract::toml_edit::ser::to_string(value).unwrap();
+    let text = toml_config_fill::toml_edit::ser::to_string(value).unwrap();
     let mut document: DocumentMut = text.parse().unwrap();
     expand(document.as_item_mut());
     document.to_string()

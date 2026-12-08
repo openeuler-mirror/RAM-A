@@ -1,12 +1,12 @@
 //! 验证多个业务 locator 的并发补全、原值保留与文件失败保护。
 use actrail_kv_settings::ConfigFile;
-use config_contract::{toml_edit::DocumentMut, Config, RootConfig};
 use serde::Serialize;
 use std::{
     fs,
     sync::{Arc, Barrier},
     thread,
 };
+use toml_config_fill::{toml_edit::DocumentMut, Config, RootConfig};
 
 #[derive(Default, Serialize, Config)]
 #[serde(default)]
