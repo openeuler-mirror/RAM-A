@@ -1,0 +1,10 @@
+label: ram-a-kv User Manual
+isManual: true
+description: ram-a-kv is a KV cache coordination daemon for multi-turn AI Agent inference, providing semantic-aware prefetch / evict / demotion scheduling
+sections:
+  - label: Introduction
+    href: ./user_guide/introduce.md
+  - label: Installation Guide
+    href: ./deploy_guide/deployment.md
+  - label: User Guide
+    href: ./user_guide/user_guide.md
