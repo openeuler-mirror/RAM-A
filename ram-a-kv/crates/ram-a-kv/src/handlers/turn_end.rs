@@ -66,7 +66,18 @@ impl EventHandler for TurnEndHandler {
         EventSpec {
             description: "Post-inference safe eviction + update: decrement refcount, evict only when refcount == 0".into(),
             required: vec!["session_id".into()],
-            optional: vec!["kv_transfer_params".into(), "debug_context".into(), "actrail_capture".into()],
+            // Correlation fields are sent by the SDK next to the KV payload;
+            // the daemon ignores them for eviction but they belong to the
+            // request contract, so list_events must advertise them.
+            optional: vec![
+                "kv_transfer_params".into(),
+                "debug_context".into(),
+                "actrail_capture".into(),
+                "agent_turn_id".into(),
+                "model_request_id".into(),
+                "model".into(),
+                "event_id".into(),
+            ],
         }
     }
 
@@ -358,6 +369,27 @@ mod tests {
         // Map untouched by the rejected request.
         let map = ctx.manager.session_map(sid).await.expect("session must exist");
         assert_eq!(map.chunk_hashes(), vec!["a".to_string()]);
+    }
+
+    // list_events must advertise the correlation fields the SDK sends.
+    #[test]
+    fn spec_lists_correlation_fields_as_optional() {
+        let spec = TurnEndHandler.spec();
+        assert_eq!(spec.required, vec!["session_id".to_string()]);
+        for field in ["agent_turn_id", "model_request_id", "model", "event_id"] {
+            assert!(
+                spec.optional.iter().any(|f| f == field),
+                "spec.optional must contain {field}: {:?}",
+                spec.optional
+            );
+        }
+        for field in ["kv_transfer_params", "debug_context", "actrail_capture"] {
+            assert!(
+                spec.optional.iter().any(|f| f == field),
+                "spec.optional must keep {field}: {:?}",
+                spec.optional
+            );
+        }
     }
 
     // The chunk count limit comes from the daemon config, not from a constant.

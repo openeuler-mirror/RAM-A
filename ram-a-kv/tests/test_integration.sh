@@ -268,6 +268,13 @@ else
     FAIL=$((FAIL + 1))
 fi
 echo "$list_resp" | jq -c '.data.events | keys' | sed 's/^/        /'
+# turn_start / turn_end must advertise the correlation fields the SDK sends.
+assert_field "turn_start optional lists correlation fields" "$list_resp" \
+    '.data.events.turn_start.optional | sort | join(",")' \
+    'agent_turn_id,event_id,model,model_request_id'
+assert_field "turn_end optional lists correlation fields" "$list_resp" \
+    '.data.events.turn_end.optional | sort | join(",")' \
+    'actrail_capture,agent_turn_id,debug_context,event_id,kv_transfer_params,model,model_request_id'
 
 # ─────────────────────────────────────────────────────────────
 # L1.3 turn_start / turn_end positive case (valid payload)

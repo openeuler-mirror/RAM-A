@@ -24,7 +24,15 @@ impl EventHandler for TurnStartHandler {
         EventSpec {
             description: "Pre-inference prefetch: daemon reads chunk_hashes from the session map and prefetches".into(),
             required: vec!["session_id".into()],
-            optional: vec![],
+            // Correlation fields sent by the SDK alongside session_id; the
+            // daemon ignores them for prefetch but they are part of the
+            // request contract, so list_events must advertise them.
+            optional: vec![
+                "agent_turn_id".into(),
+                "model_request_id".into(),
+                "model".into(),
+                "event_id".into(),
+            ],
         }
     }
 
@@ -70,5 +78,24 @@ impl EventHandler for TurnStartHandler {
             "prefetch_count": outcome.prefetch_count,
             "backend_degraded": outcome.backend_degraded,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // list_events must advertise the correlation fields the SDK sends.
+    #[test]
+    fn spec_lists_correlation_fields_as_optional() {
+        let spec = TurnStartHandler.spec();
+        assert_eq!(spec.required, vec!["session_id".to_string()]);
+        for field in ["agent_turn_id", "model_request_id", "model", "event_id"] {
+            assert!(
+                spec.optional.iter().any(|f| f == field),
+                "spec.optional must contain {field}: {:?}",
+                spec.optional
+            );
+        }
     }
 }
