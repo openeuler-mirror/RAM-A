@@ -330,6 +330,10 @@ async fn main() {
 mod tests {
     use super::*;
 
+    // RAM_A_KV_CONFIG is process-global; every test that mutates it takes this
+    // lock so parallel test threads cannot observe each other's value.
+    pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn constant_time_eq_handles_equal_slices() {
         assert!(constant_time_eq(b"secret", b"secret"));
@@ -356,6 +360,7 @@ mod tests {
     // var is process-global, so this test is the only one touching it here.
     #[test]
     fn load_config_fails_on_invalid_toml_and_defaults_when_missing() {
+        let _guard = ENV_LOCK.lock().unwrap();
         // Missing file -> Ok(defaults).
         let missing = "/tmp/ram-a-kv-config-does-not-exist-12345.toml";
         std::env::set_var("RAM_A_KV_CONFIG", missing);

@@ -41,7 +41,8 @@ from langchain_core.outputs import ChatGenerationChunk
 
 from ram_a_middleware.deepagents.model import _KvResponseChatOpenAI, stream_timing_from_response, stream_usage_from_response
 
-from support import LoggingTransport, MockReceiver, TestDaemon, require, resolve_daemon_binary
+from support import (LoggingTransport, TestDaemon, require, resolve_actrail_receiver_lib,
+                     resolve_daemon_binary)
 
 
 def make_model() -> _KvResponseChatOpenAI:
@@ -55,11 +56,8 @@ def chunk_with_usage(content: str) -> ChatGenerationChunk:
     ))
 
 
-def wait_for_relay(receiver, timeout: float = 5.0) -> None:
-    """The daemon forwards actrail captures fire-and-forget (tokio::spawn)."""
-    deadline = time.monotonic() + timeout
-    while len(receiver.records) == 0 and time.monotonic() < deadline:
-        time.sleep(0.05)
+def e2e_enabled() -> bool:
+    return bool(resolve_daemon_binary() and resolve_actrail_receiver_lib())
 
 
 class StreamMetricsTests(unittest.TestCase):
@@ -187,21 +185,20 @@ class StreamMetricsTests(unittest.TestCase):
         capture2 = mw2._build_actrail_capture(request, "s1", ctx, None)
         require(capture2["payload"]["model"] == "NoNameModel", capture2)
 
-    @unittest.skipUnless(resolve_daemon_binary(), "ram-a-kv daemon binary not found")
+    @unittest.skipUnless(e2e_enabled(), "daemon binary or actrail receiver library not found")
     def test_capture_carries_metrics_e2e(self):
         binary = resolve_daemon_binary()
+        receiver_lib = resolve_actrail_receiver_lib()
         from langchain.agents.middleware.types import ModelRequest, ModelResponse
         from langgraph.runtime import Runtime
 
         from ram_a_middleware.deepagents.middleware import RamAKvMiddleware
         from ram_a_middleware.sdk import RamAClient
 
-        receiver = None
         daemon = None
+        client = None
         try:
-            receiver = MockReceiver()
-            receiver_url = receiver.start()
-            daemon = TestDaemon(binary, receiver_url)
+            daemon = TestDaemon(binary, receiver_lib)
             daemon.start()
 
             events: list[dict] = []
@@ -238,36 +235,40 @@ class StreamMetricsTests(unittest.TestCase):
             require(capture["endpoint_key"] == "chat", capture)
             require(capture["agent_key"] == "metrics-agent", capture)
 
-            # The relay forwards fire-and-forget; wait for it to land.
-            wait_for_relay(receiver)
-            require(len(receiver.records) == 1, receiver.records)
-            payload = receiver.records[0]
+            # The relay forwards fire-and-forget into the in-process receiver.
+            records = daemon.wait_for_captures(1)
+            require(len(records) == 1, records)
+            record = records[0]
+            require(record.get("source") == "ram-a-kv-relay", record)
+            comparison = record.get("comparison") or {}
+            require(comparison.get("endpoint_key") == "chat", comparison)
+            require(comparison.get("agent_key") == "metrics-agent", comparison)
+            require(comparison.get("model_deployment_key") == "deepseek", comparison)
+            payload = record.get("payload") or {}
             require(payload.get("model") == "deepseek", payload)
             require(payload.get("_actrail_response_usage") ==
                     {"prompt_tokens": 5, "completion_tokens": 2, "ttft_ms": 5, "total_ms": 9},
                     payload)
-            client.close()
         finally:
+            if client is not None:
+                client.close()
             if daemon is not None:
                 daemon.stop()
-            if receiver is not None:
-                receiver.stop()
 
-    @unittest.skipUnless(resolve_daemon_binary(), "ram-a-kv daemon binary not found")
+    @unittest.skipUnless(e2e_enabled(), "daemon binary or actrail receiver library not found")
     def test_capture_omits_metrics_when_absent_e2e(self):
         binary = resolve_daemon_binary()
+        receiver_lib = resolve_actrail_receiver_lib()
         from langchain.agents.middleware.types import ModelRequest, ModelResponse
         from langgraph.runtime import Runtime
 
         from ram_a_middleware.deepagents.middleware import RamAKvMiddleware
         from ram_a_middleware.sdk import RamAClient
 
-        receiver = None
         daemon = None
+        client = None
         try:
-            receiver = MockReceiver()
-            receiver_url = receiver.start()
-            daemon = TestDaemon(binary, receiver_url)
+            daemon = TestDaemon(binary, receiver_lib)
             daemon.start()
 
             events: list[dict] = []
@@ -291,17 +292,16 @@ class StreamMetricsTests(unittest.TestCase):
 
             ends = [event for event in events if event.get("type") == "turn_end"]
             require(len(ends) == 1, events)
-            # The relay forwards fire-and-forget; wait for it to land.
-            wait_for_relay(receiver)
-            require(len(receiver.records) == 1, receiver.records)
-            payload = receiver.records[0]
+            # The relay forwards fire-and-forget into the in-process receiver.
+            records = daemon.wait_for_captures(1)
+            require(len(records) == 1, records)
+            payload = records[0].get("payload") or {}
             require("_actrail_response_usage" not in payload, payload)
-            client.close()
         finally:
+            if client is not None:
+                client.close()
             if daemon is not None:
                 daemon.stop()
-            if receiver is not None:
-                receiver.stop()
 
     def test_end_model_call_carries_capture_in_turn_end_body(self):
         from langchain.agents.middleware.types import ModelRequest, ModelResponse

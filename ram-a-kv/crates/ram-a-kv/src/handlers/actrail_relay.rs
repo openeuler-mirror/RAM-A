@@ -188,4 +188,48 @@ mod tests {
     fn default_limit_is_eight_mib() {
         assert_eq!(MAX_CAPTURE_PAYLOAD_BYTES, 8 * 1024 * 1024);
     }
+
+    #[test]
+    fn sink_is_disabled_without_a_usable_library() {
+        let mut config = crate::daemon_config::DaemonConfig::default();
+        config.actrail_sdk_lib = None;
+        assert!(ActrailSink::new(&config).expect("disabled sink").is_none());
+
+        config.actrail_sdk_lib = Some("   ".into());
+        assert!(ActrailSink::new(&config).expect("blank sink").is_none());
+    }
+
+    #[test]
+    fn config_base_dir_falls_back_to_home_for_relative_path() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "config.toml");
+        let dir = config_base_dir().expect("home fallback");
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        assert!(dir.ends_with(".actrail/actrail-kv"), "{}", dir.display());
+    }
+
+    #[test]
+    fn config_base_dir_defaults_when_env_is_unset() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        let dir = config_base_dir().expect("default config path");
+        assert_eq!(dir, std::path::PathBuf::from("/etc/ram-a-kv"));
+    }
+
+    #[test]
+    fn sink_reports_load_failure_for_missing_library() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "/tmp/actrail-cov/config.toml");
+        let mut config = crate::daemon_config::DaemonConfig::default();
+        config.actrail_sdk_lib = Some("/nonexistent/libactrail_receiver.so".into());
+        let error = match ActrailSink::new(&config) {
+            Ok(_) => panic!("missing library must fail"),
+            Err(error) => error,
+        };
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        assert!(
+            error.contains("failed to load actrail receiver SDK"),
+            "{error}"
+        );
+    }
 }

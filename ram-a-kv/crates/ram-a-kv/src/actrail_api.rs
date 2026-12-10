@@ -278,3 +278,264 @@ pub async fn handle_report(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::AppState;
+    use crate::event_registry::{AppContext, EventRegistry};
+    use crate::session_store::MemorySessionStore;
+    use axum::extract::State;
+    use manager_core::backend::noop::NoopBackend;
+    use manager_core::{KvCacheConfig, KvCacheManager};
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    // Minimal AppState: handlers under test never touch the manager or registry,
+    // so a NoopBackend + in-memory store is enough.
+    fn state(analyzer: Option<&str>, reporter: Option<&str>) -> Arc<AppState> {
+        let manager = Arc::new(KvCacheManager::new(
+            KvCacheConfig::default(),
+            Arc::new(NoopBackend),
+        ));
+        let store: Arc<dyn crate::session_store::SessionStore> =
+            Arc::new(MemorySessionStore::new());
+        let context = Arc::new(AppContext {
+            manager: manager.clone(),
+            session_store: store.clone(),
+            actrail_sink: None,
+            turn_start_prefetch_async: false,
+            max_chunk_hashes: 32768,
+        });
+        Arc::new(AppState {
+            manager,
+            registry: Arc::new(EventRegistry::new()),
+            session_store: store,
+            context,
+            auth_token: String::new(),
+            actrail_analyzer_lib: analyzer.map(str::to_owned),
+            actrail_reporter_lib: reporter.map(str::to_owned),
+        })
+    }
+
+    fn body(response: &EventResponse) -> Value {
+        serde_json::to_value(response).expect("response must serialize")
+    }
+
+    #[test]
+    fn config_base_dir_uses_config_file_parent() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "/tmp/actrail-cov/config.toml");
+        let dir = config_base_dir().expect("config file has a parent");
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        assert_eq!(dir, PathBuf::from("/tmp/actrail-cov"));
+    }
+
+    #[test]
+    fn config_base_dir_falls_back_to_home_for_relative_config() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "config.toml");
+        let dir = config_base_dir().expect("home fallback");
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        assert!(dir.ends_with(".actrail/actrail-kv"), "{}", dir.display());
+    }
+
+    #[test]
+    fn resolve_output_keeps_absolute_and_joins_relative() {
+        let base = Path::new("/srv/actrail");
+        assert_eq!(
+            resolve_output(base, "/tmp/out.json"),
+            PathBuf::from("/tmp/out.json")
+        );
+        assert_eq!(
+            resolve_output(base, "out/analysis.json"),
+            PathBuf::from("/srv/actrail/out/analysis.json")
+        );
+    }
+
+    #[test]
+    fn analyzer_overrides_forward_top_k_and_window() {
+        let overrides = build_analyzer_overrides(Some(7), Some(90));
+        let value = serde_json::to_value(&overrides).expect("overrides serialize");
+        assert_eq!(value["analyzer"]["options"]["top_k"], 7);
+        assert_eq!(
+            value["analyzer"]["options"]["projection"]["comparison_window_seconds"],
+            90
+        );
+    }
+
+    #[test]
+    fn analyzer_overrides_default_when_unset() {
+        let value = serde_json::to_value(build_analyzer_overrides(None, None)).unwrap();
+        assert!(value["analyzer"]["options"].is_object(), "{value}");
+        assert!(value["analyzer"]["options"]["top_k"].is_null(), "{value}");
+    }
+
+    #[tokio::test]
+    async fn analyze_rejects_missing_library() {
+        let Json(response) =
+            handle_analyze(State(state(None, None)), Json(AnalyzeRequest::default())).await;
+        let value = body(&response);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"], "actrail_analyzer_lib not configured");
+    }
+
+    #[tokio::test]
+    async fn analyze_rejects_blank_library() {
+        let Json(response) = handle_analyze(
+            State(state(Some("   "), None)),
+            Json(AnalyzeRequest::default()),
+        )
+        .await;
+        assert_eq!(body(&response)["error"], "actrail_analyzer_lib not configured");
+    }
+
+    #[tokio::test]
+    async fn analyze_reports_sdk_load_failure() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "/tmp/actrail-cov/config.toml");
+        let request = serde_json::from_value(json!({
+            "session_keys": ["s1"],
+            "time_ranges": [{"from": "2026-01-01T00:00:00Z"}],
+            "last_n": 2,
+            "top_k": 5,
+            "comparison_window_seconds": 60,
+            "output": "analysis.json"
+        }))
+        .expect("valid analyze request");
+        let Json(response) = handle_analyze(
+            State(state(Some("/nonexistent/libactrail_analyzer.so"), None)),
+            Json(request),
+        )
+        .await;
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        let value = body(&response);
+        assert_eq!(value["ok"], false);
+        assert!(
+            value["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("failed to load analyzer SDK"),
+            "{value}"
+        );
+    }
+
+    // Omitting `output` exercises the default analysis.json path before the
+    // SDK load failure aborts the request.
+    #[tokio::test]
+    async fn analyze_uses_default_output_when_omitted() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "/tmp/actrail-cov/config.toml");
+        let request = serde_json::from_value(json!({"top_k": 3})).expect("valid request");
+        let Json(response) = handle_analyze(
+            State(state(Some("/nonexistent/libactrail_analyzer.so"), None)),
+            Json(request),
+        )
+        .await;
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        assert!(
+            body(&response)["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("failed to load analyzer SDK")
+        );
+    }
+
+    #[tokio::test]
+    async fn report_rejects_missing_library() {
+        let Json(response) = handle_report(
+            State(state(None, None)),
+            Json(report_request(json!({"analysis": "analysis.json"}))),
+        )
+        .await;
+        assert_eq!(
+            body(&response)["error"],
+            "actrail_reporter_lib not configured"
+        );
+    }
+
+    #[tokio::test]
+    async fn report_rejects_blank_library() {
+        let Json(response) = handle_report(
+            State(state(None, Some(""))),
+            Json(report_request(json!({"analysis": "analysis.json"}))),
+        )
+        .await;
+        assert_eq!(
+            body(&response)["error"],
+            "actrail_reporter_lib not configured"
+        );
+    }
+
+    #[tokio::test]
+    async fn report_rejects_unknown_format() {
+        let Json(response) = handle_report(
+            State(state(None, Some("libactrail_reporter.so"))),
+            Json(report_request(
+                json!({"analysis": "analysis.json", "format": "pdf"}),
+            )),
+        )
+        .await;
+        let value = body(&response);
+        assert_eq!(value["ok"], false);
+        assert!(
+            value["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("invalid format 'pdf'"),
+            "{value}"
+        );
+    }
+
+    // html / md / unspecified formats all reach write_reports, which fails on a
+    // missing analysis file; this exercises report_paths + the error mapping.
+    #[tokio::test]
+    async fn report_reports_render_failure_for_missing_analysis() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "/tmp/actrail-cov/config.toml");
+        for format in [Some("html"), Some("md"), None] {
+            let mut request = json!({"analysis": "missing-analysis.json", "output": "report"});
+            if let Some(format) = format {
+                request["format"] = json!(format);
+            }
+            let Json(response) = handle_report(
+                State(state(None, Some("libactrail_reporter.so"))),
+                Json(report_request(request)),
+            )
+            .await;
+            let value = body(&response);
+            assert_eq!(value["ok"], false, "{value}");
+            assert!(
+                value["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("failed to generate report"),
+                "{value}"
+            );
+        }
+        std::env::remove_var("RAM_A_KV_CONFIG");
+    }
+
+    // Omitting `output` exercises the default "report" base path.
+    #[tokio::test]
+    async fn report_uses_default_output_when_omitted() {
+        let _guard = crate::tests::ENV_LOCK.lock().unwrap();
+        std::env::set_var("RAM_A_KV_CONFIG", "/tmp/actrail-cov/config.toml");
+        let Json(response) = handle_report(
+            State(state(None, Some("libactrail_reporter.so"))),
+            Json(report_request(json!({"analysis": "missing-analysis.json"}))),
+        )
+        .await;
+        std::env::remove_var("RAM_A_KV_CONFIG");
+        assert!(
+            body(&response)["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("failed to generate report")
+        );
+    }
+
+    fn report_request(value: Value) -> ReportRequest {
+        serde_json::from_value(value).expect("valid report request")
+    }
+}
