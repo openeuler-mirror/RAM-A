@@ -17,7 +17,7 @@ serde_json.workspace = true
 anyhow.workspace = true
 actrail-kv-storage.workspace = true
 analysis-contract.workspace = true
-config-contract.workspace = true
+toml-config-fill.workspace = true
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

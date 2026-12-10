@@ -1,10 +1,10 @@
 //! 保留分析来源保护信息，让独立于实例的导出复用已有输入和存储保护。
 use crate::{Error, Result};
 use actrail_kv_storage::StorageConfig;
-use config_contract::{toml_edit::DocumentMut, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use toml_config_fill::{toml_edit::DocumentMut, Config};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

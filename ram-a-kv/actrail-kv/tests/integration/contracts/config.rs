@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use config_contract::{toml_edit, Config, ConfigError, ConfigState, RootConfig, Table};
 use tempfile::tempdir;
+use toml_config_fill::{toml_edit, Config, ConfigError, ConfigState, RootConfig, Table};
 use toml_edit::{value, DocumentMut};
 
 struct ReceiverConfig {

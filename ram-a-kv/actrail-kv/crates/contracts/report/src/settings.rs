@@ -1,8 +1,8 @@
 //! 报告输入、输出、格式和语言的文件配置入口。
 use crate::ReportFormat;
-use config_contract::{Config, RootConfig};
 use serde::Serialize;
 use std::path::PathBuf;
+use toml_config_fill::{Config, RootConfig};
 
 #[derive(Clone, Debug, Serialize, Config)]
 #[serde(default)]

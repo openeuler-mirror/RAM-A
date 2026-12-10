@@ -1,7 +1,6 @@
 //! 按业务 locator 加载 TOML 配置，并在业务校验后补齐文件。
 mod document;
 use anyhow::{Context, Result};
-use config_contract::RootConfig;
 use document::{ConfigDocument, PendingConfig};
 use fs2::FileExt;
 use std::{
@@ -10,6 +9,7 @@ use std::{
     io::ErrorKind,
     path::{self, Path, PathBuf},
 };
+use toml_config_fill::RootConfig;
 
 pub struct ConfigFile {
     path: PathBuf,

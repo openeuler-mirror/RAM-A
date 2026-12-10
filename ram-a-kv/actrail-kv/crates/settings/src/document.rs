@@ -1,5 +1,5 @@
 //! 在原 TOML 文档上补齐业务配置缺项并保留已有值及注释。
-use config_contract::{
+use toml_config_fill::{
     toml_edit::{Item, TableLike},
     Config, ConfigError, ConfigState, RootConfig, Table,
 };
@@ -45,7 +45,7 @@ impl ConfigDocument {
         }
         (pending.prepare)(table, &mut pending.defaults);
         Ok(
-            config_contract::derive_support::fill_missing_fields(table, &pending.defaults)
+            toml_config_fill::derive_support::fill_missing_fields(table, &pending.defaults)
                 || changed,
         )
     }

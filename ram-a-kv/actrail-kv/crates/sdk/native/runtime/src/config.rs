@@ -1,11 +1,11 @@
 //! 从内存 TOML 或默认配置文件读取所属模块，并固定配置路径基准。
 use crate::{Error, Result};
 use actrail_kv_settings::ConfigFile;
-use config_contract::{
+use std::path::{Path, PathBuf};
+use toml_config_fill::{
     toml_edit::{DocumentMut, Item, Table, TableLike},
     RootConfig,
 };
-use std::path::{Path, PathBuf};
 
 pub struct Config {
     document: DocumentMut,
@@ -24,7 +24,7 @@ impl Config {
         if !base_dir.is_absolute() {
             return Err(Error::config("base_dir must be absolute"));
         }
-        let overrides = config_contract::toml_edit::ser::to_document(
+        let overrides = toml_config_fill::toml_edit::ser::to_document(
             value.get("overrides").unwrap_or(&serde_json::json!({})),
         )
         .map_err(Error::config)?

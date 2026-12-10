@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 analysis-contract.workspace = true
-config-contract.workspace = true
+toml-config-fill.workspace = true
 actrail-kv-artifacts.workspace = true
 anyhow.workspace = true
 futures-util.workspace = true

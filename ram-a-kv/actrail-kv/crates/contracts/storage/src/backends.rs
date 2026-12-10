@@ -1,11 +1,11 @@
 //! 后端专属配置和保留期继承规则。
 use super::{defaults::*, RetentionConfig};
-use config_contract::Config;
 use serde::Serialize;
 use std::{
     num::{NonZeroU32, NonZeroU64},
     path::PathBuf,
 };
+use toml_config_fill::Config;
 
 #[derive(Clone, Debug, Serialize, Config)]
 #[serde(default)]

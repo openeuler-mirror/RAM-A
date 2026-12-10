@@ -3,8 +3,8 @@ use actrail_kv_analyzer::run::{CaptureTimeRange, ReportSelection};
 use actrail_kv_sdk_runtime::{Error, Result};
 use actrail_kv_storage::CaptureFilter;
 use analysis_contract::settings::SelectionSettings;
-use config_contract::Config;
 use serde_json::Value;
+use toml_config_fill::Config;
 
 pub fn filters(
     settings: &SelectionSettings,
@@ -22,7 +22,7 @@ pub fn filters(
                 .remove("last_n");
         }
         let document =
-            config_contract::toml_edit::ser::to_document(&overrides).map_err(Error::input)?;
+            toml_config_fill::toml_edit::ser::to_document(&overrides).map_err(Error::input)?;
         for (key, value) in document.iter() {
             table.insert(key, value.clone());
         }
