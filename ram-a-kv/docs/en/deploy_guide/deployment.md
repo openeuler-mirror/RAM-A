@@ -57,6 +57,7 @@ Configuration items (top-level TOML fields):
 | `debug_enabled` | `false` | Whether to write debug files |
 | `debug_dir` | `kvcache_debug` | Directory for debug file output |
 | `auth_token` | (empty) | Bearer token; **required** when listening on a non-loopback address |
+| `max_chunk_hashes` | `32768` | Upper bound on the number of `chunk_hashes` in one `turn_end` request; over-limit requests are rejected. `0` is invalid (the daemon refuses to start) |
 
 Example:
 

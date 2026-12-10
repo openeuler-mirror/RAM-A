@@ -49,6 +49,7 @@ daemon 通过环境变量 `RAM_A_KV_CONFIG` 指定配置文件路径；未设置
 | `debug_dir` | `kvcache_debug` | debug 文件输出目录 |
 | `session_store_path` | `/var/lib/ram-a-kv/sessions.db` | 会话状态持久化路径（仅 `--features sqlite` 构建生效） |
 | `max_sessions` | `2000` | 内存中并发跟踪的会话数硬上限（LRU 驱逐最旧会话；`0` 关闭）。详见第 15 节 |
+| `max_chunk_hashes` | `32768` | 单次 `turn_end` 允许携带的 `chunk_hashes` 数量上限，超限直接拒绝；`0` 非法（daemon 拒绝启动） |
 
 最小示例（参考 `config.example.toml`）：
 
@@ -70,6 +71,9 @@ RAM_A_KV_CONFIG=/path/to/config.toml ./target/release/ram-a-kv
 - `ram-a-kv daemon starting`（启动，带 addr 与 noop 标志）
 - `ram-a-kv event received`（收到事件，带 type / session_id）
 - `ram-a-kv event completed` / `ram-a-kv event failed`（处理结果）
+- `received SIGINT/SIGTERM, shutting down` → `ram-a-kv daemon stopped`（优雅退出）
+
+daemon 自行安装 `SIGINT` / `SIGTERM` 处理：即使它是作为非交互 shell 的后台任务启动（此时子进程会继承 `SIG_IGN`，默认忽略 SIGINT），`kill -INT` 也能让进程正常退出。
 
 ## 6. HTTP API
 
@@ -107,8 +111,8 @@ curl -s -X POST http://127.0.0.1:6998/event \
 
 | type | 必填 | 可选 | 成功响应 data |
 |---|---|---|---|
-| `turn_start` | `session_id` | — | `{prefetch_sent, prefetch_count, backend_degraded}` |
-| `turn_end` | `session_id`, `kv_transfer_params` | `debug_context` | `{evicted_count, map_updated, debug_written, backend_degraded, chunk_count}` |
+| `turn_start` | `session_id` | `agent_turn_id`, `model_request_id`, `model`, `event_id` | `{prefetch_sent, prefetch_count, backend_degraded}` |
+| `turn_end` | `session_id`, `kv_transfer_params` | `debug_context`, `actrail_capture`, `agent_turn_id`, `model_request_id`, `model`, `event_id` | `{evicted_count, map_updated, debug_written, backend_degraded, chunk_count}` |
 | `snapshot_restore` | `session_id` | — | `{prefetch_sent, prefetch_count, backend_degraded, evicted_count, pinned}` |
 | `session_map` | `session_id` | — | `{session_id, chunk_hashes}` |
 | `session_close` | `session_id` | — | `{closed, pinned, evicted_count, backend_degraded}` |
@@ -295,18 +299,18 @@ RamAKvClient::session_close("s1");
 ```
 单会话 ≈ 3 × N × (124B ~ 150B) + ~200B 固定开销
        典型(N=200, L=50B)  ≈ 60 KB
-       最坏(N=4096, L=100B) ≈ 1.3 MB     ← 接近 API 单会话上限
+       最坏(N=max_chunk_hashes=32768, L=100B) ≈ 14.7 MB
 ```
 
 | 场景 | 单会话 | `max_sessions=2000` 总内存 |
 |---|---|---|
 | 典型（200 chunks × 50B） | ~60 KB | ~120 MB（远低于 2GB） |
 | 偏重（1000 chunks × 50B） | ~280 KB | ~560 MB |
-| 最坏（4096 chunks × 100B） | ~1.3 MB | ~2.5 GB ⚠️ 超出 2GB |
+| 最坏（32768 chunks × 100B） | ~14.7 MB | ~29 GB ⚠️ 远超 2GB |
 
 **推荐配置**：
 
 - 会话 chunk 数普遍 < 1000：`max_sessions = 2000`（默认）。
-- 会话 chunk 数普遍接近 4096 上限：`max_sessions = 1250`（最坏 ~1.6GB，留 25% 余量）。
+- 会话 chunk 数普遍接近 `max_chunk_hashes` 上限（32768）：`max_sessions = 125`（最坏 ~1.8GB，留余量）；若实际 chunk 数远小于上限，按上表比例折算。
 
 > 注：`--features sqlite` 构建下会话状态主要在 SQLite（磁盘），不占进程内存；`max_sessions` 仍作用于 `manager.sessions` 的内存副本，`MemorySessionStore` 被替换为 `SqliteSessionStore`。

@@ -13,6 +13,7 @@
 """Three-event HTTP clients with explicit connection ownership."""
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import Any
 from uuid import uuid4
@@ -23,10 +24,27 @@ from .events import AgentEvent, CallContext, CallResult, EventResult
 from .serialization import json_safe
 from . import traffic_log
 
+# Default upper bound on the number of cache identifiers in one turn_end.
+# Mirrors the daemon's `max_chunk_hashes` default; override per client with
+# `max_chunk_hashes=` or the RAM_A_MAX_CHUNK_HASHES environment variable. The
+# daemon stays authoritative and rejects a request that exceeds its own limit.
+DEFAULT_MAX_CHUNK_HASHES = 32768
 
-def _valid_hashes(value: Any) -> bool:
+
+def _max_chunk_hashes_from_env() -> int:
+    raw = os.environ.get("RAM_A_MAX_CHUNK_HASHES")
+    if raw is None:
+        return DEFAULT_MAX_CHUNK_HASHES
     try:
-        return isinstance(value, (list, tuple)) and 0 < len(value) <= 4096 and all(
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_MAX_CHUNK_HASHES
+    return value if value >= 1 else DEFAULT_MAX_CHUNK_HASHES
+
+
+def _valid_hashes(value: Any, max_count: int = DEFAULT_MAX_CHUNK_HASHES) -> bool:
+    try:
+        return isinstance(value, (list, tuple)) and 0 < len(value) <= max_count and all(
             isinstance(item, str) and item.strip() and len(item.encode("utf-8")) <= 100
             for item in value
         )
@@ -66,12 +84,20 @@ class _BorrowedAsyncTransport(httpx.AsyncBaseTransport):
 
 class _Protocol:
     def __init__(self, daemon_url: str, *, timeout: float = 0.35,
-                 auth_token: str | None = None, retries: int = 0, transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None):
+                 auth_token: str | None = None, retries: int = 0,
+                 max_chunk_hashes: int | None = None,
+                 transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None):
         self.daemon_url = daemon_url
         self.timeout = timeout
         self.auth_token = auth_token
         self.retries = max(0, retries)
         self.transport = transport
+        if max_chunk_hashes is None:
+            self.max_chunk_hashes = _max_chunk_hashes_from_env()
+        elif type(max_chunk_hashes) is not int or max_chunk_hashes < 1:
+            raise ValueError("max_chunk_hashes must be an integer of at least 1")
+        else:
+            self.max_chunk_hashes = max_chunk_hashes
         self._http = None
         self._closed = False
 
@@ -139,8 +165,9 @@ class _Protocol:
                 # independent of KV.
                 pass
             else:
-                if not _valid_hashes(result.cache_hashes):
-                    raise ValueError("requires 1 to 4096 cache identifiers, each at most 100 UTF-8 bytes")
+                if not _valid_hashes(result.cache_hashes, self.max_chunk_hashes):
+                    raise ValueError(f"requires 1 to {self.max_chunk_hashes} cache identifiers, "
+                                     "each at most 100 UTF-8 bytes")
                 if result.status != "success":
                     raise ValueError("cannot update cache mapping for an unsuccessful model result")
                 fields["kv_transfer_params"] = {"chunk_hashes": list(result.cache_hashes)}

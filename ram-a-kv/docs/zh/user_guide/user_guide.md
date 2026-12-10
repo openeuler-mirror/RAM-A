@@ -61,8 +61,8 @@ curl -s -X POST http://127.0.0.1:6998/event \
 
 | type | 必填 | 可选 | 成功响应 data |
 |---|---|---|---|
-| `turn_start` | `session_id` | — | `{prefetch_sent, prefetch_count, backend_degraded}` |
-| `turn_end` | `session_id`, `kv_transfer_params` | `debug_context` | `{evicted_count, map_updated, debug_written, backend_degraded, chunk_count}` |
+| `turn_start` | `session_id` | `agent_turn_id`, `model_request_id`, `model`, `event_id` | `{prefetch_sent, prefetch_count, backend_degraded}` |
+| `turn_end` | `session_id`, `kv_transfer_params` | `debug_context`, `actrail_capture`, `agent_turn_id`, `model_request_id`, `model`, `event_id` | `{evicted_count, map_updated, debug_written, backend_degraded, chunk_count}` |
 | `snapshot_restore` | `session_id` | — | `{prefetch_sent, prefetch_count, backend_degraded, evicted_count, pinned}` |
 | `session_map` | `session_id` | — | `{session_id, chunk_hashes}` |
 | `session_close` | `session_id` | — | `{closed, pinned, evicted_count, backend_degraded}` |

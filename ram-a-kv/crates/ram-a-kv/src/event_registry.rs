@@ -40,6 +40,9 @@ pub struct AppContext {
     // immediately, so the router fan-out overlaps the caller's next work (model call)
     // instead of blocking it.
     pub turn_start_prefetch_async: bool,
+    // Upper bound on the number of chunk_hashes a single turn_end may carry
+    // (daemon config `max_chunk_hashes`).
+    pub max_chunk_hashes: usize,
 }
 
 #[async_trait]

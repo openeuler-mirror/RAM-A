@@ -24,5 +24,11 @@ debug_enabled = false
 debug_dir = "kvcache_debug"
 
 # Max in-memory sessions; LRU eviction when exceeded. 0 disables.
-# Lower to ~1250 if sessions routinely approach the 4096-chunk limit.
+# Lower it when sessions routinely approach the max_chunk_hashes limit
+# (worst case ~14.7MB per session at 32768 chunks; keep max_sessions ≈ 125
+# for a 2GB budget).
 max_sessions = 2000
+
+# Max chunk_hashes a single turn_end request may carry; over-limit requests are
+# rejected. Raise it for long contexts / small block sizes. 0 is invalid.
+max_chunk_hashes = 32768

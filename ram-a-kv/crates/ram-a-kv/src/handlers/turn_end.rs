@@ -17,16 +17,20 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::event_registry::{AppContext, EventHandler, EventResult, EventSpec};
-use crate::handlers::actrail_relay::ActrailCapture;
+use crate::handlers::actrail_relay::{
+    capture_within_limit, ActrailCapture, MAX_CAPTURE_PAYLOAD_BYTES,
+};
 
-// Hard-coded input limits for turn_end chunk_hashes.
-// Each chunk hash is at most 100 bytes; a single request carries at most 4096
-// chunks (was 1000; raised so that very long sessions can map their KV -- the
-// engine's block size is 128 tokens, so a ~256k-token context needs ~2000
-// chunks). Oversized payloads are still rejected before reaching the manager so
-// a hostile or buggy client cannot blow up memory or stall eviction.
-const MAX_CHUNK_HASH_LEN: usize = 100;
-const MAX_CHUNK_COUNT: usize = 4096;
+// Input limits for turn_end chunk_hashes.
+// Each chunk hash is at most 100 bytes (hard-coded). The number of chunks per
+// request is configurable through the daemon's `max_chunk_hashes` option
+// (default below; was a hard-coded 4096) so that very long sessions can map
+// their KV -- the engine's block size is 128 tokens, so a ~4M-token context
+// needs ~32768 chunks. Oversized payloads are still rejected before reaching
+// the manager so a hostile or buggy client cannot blow up memory or stall
+// eviction.
+pub(crate) const MAX_CHUNK_HASH_LEN: usize = 100;
+pub(crate) const DEFAULT_MAX_CHUNK_HASHES: usize = 32768;
 
 pub struct TurnEndHandler;
 
@@ -64,7 +68,18 @@ impl EventHandler for TurnEndHandler {
         EventSpec {
             description: "Post-inference safe eviction + update: decrement refcount, evict only when refcount == 0".into(),
             required: vec!["session_id".into()],
-            optional: vec!["kv_transfer_params".into(), "debug_context".into(), "actrail_capture".into()],
+            // Correlation fields are sent by the SDK next to the KV payload;
+            // the daemon ignores them for eviction but they belong to the
+            // request contract, so list_events must advertise them.
+            optional: vec![
+                "kv_transfer_params".into(),
+                "debug_context".into(),
+                "actrail_capture".into(),
+                "agent_turn_id".into(),
+                "model_request_id".into(),
+                "model".into(),
+                "event_id".into(),
+            ],
         }
     }
 
@@ -88,11 +103,11 @@ impl EventHandler for TurnEndHandler {
             .as_ref()
             .map(|kvt| kvt.chunk_hashes.clone());
         if let Some(hashes) = &chunk_hashes {
-            if hashes.len() > MAX_CHUNK_COUNT {
+            if hashes.len() > ctx.max_chunk_hashes {
                 return EventResult::Err(format!(
-                    "chunk_hashes count {} exceeds limit of {}",
+                    "chunk_hashes count {} exceeds limit of {} (max_chunk_hashes)",
                     hashes.len(),
-                    MAX_CHUNK_COUNT
+                    ctx.max_chunk_hashes
                 ));
             }
             if let Some((i, h)) = hashes
@@ -141,11 +156,22 @@ impl EventHandler for TurnEndHandler {
         };
 
         if let (Some(sink), Some(capture)) = (&ctx.actrail_sink, parsed.actrail_capture.clone()) {
-            let session_id = parsed.session_id.clone();
-            let sink = sink.clone();
-            tokio::spawn(async move {
-                sink.forward(capture, &session_id).await;
-            });
+            // The capture payload is bounded independently of the KV payload:
+            // an oversized debug capture is dropped (with a warning) instead of
+            // failing the turn_end or stalling the relay.
+            if capture_within_limit(&capture, MAX_CAPTURE_PAYLOAD_BYTES) {
+                let session_id = parsed.session_id.clone();
+                let sink = sink.clone();
+                tokio::spawn(async move {
+                    sink.forward(capture, &session_id).await;
+                });
+            } else {
+                tracing::warn!(
+                    session_id = %parsed.session_id,
+                    limit = MAX_CAPTURE_PAYLOAD_BYTES,
+                    "actrail capture dropped: payload exceeds limit"
+                );
+            }
         }
 
         EventResult::Ok(json!({
@@ -203,6 +229,13 @@ mod tests {
     }
 
     async fn make_ctx(backend: Arc<RecordingBackend>) -> AppContext {
+        make_ctx_with_limit(backend, DEFAULT_MAX_CHUNK_HASHES).await
+    }
+
+    async fn make_ctx_with_limit(
+        backend: Arc<RecordingBackend>,
+        max_chunk_hashes: usize,
+    ) -> AppContext {
         let config = KvCacheConfig {
             enabled: true,
             turn_start_prefetch: true,
@@ -213,6 +246,7 @@ mod tests {
             session_store: Arc::new(MemorySessionStore::new()),
             actrail_sink: None,
             turn_start_prefetch_async: false,
+            max_chunk_hashes,
         }
     }
 
@@ -348,5 +382,94 @@ mod tests {
         // Map untouched by the rejected request.
         let map = ctx.manager.session_map(sid).await.expect("session must exist");
         assert_eq!(map.chunk_hashes(), vec!["a".to_string()]);
+    }
+
+    // list_events must advertise the correlation fields the SDK sends.
+    #[test]
+    fn spec_lists_correlation_fields_as_optional() {
+        let spec = TurnEndHandler.spec();
+        assert_eq!(spec.required, vec!["session_id".to_string()]);
+        for field in ["agent_turn_id", "model_request_id", "model", "event_id"] {
+            assert!(
+                spec.optional.iter().any(|f| f == field),
+                "spec.optional must contain {field}: {:?}",
+                spec.optional
+            );
+        }
+        for field in ["kv_transfer_params", "debug_context", "actrail_capture"] {
+            assert!(
+                spec.optional.iter().any(|f| f == field),
+                "spec.optional must keep {field}: {:?}",
+                spec.optional
+            );
+        }
+    }
+
+    // The chunk count limit comes from the daemon config, not from a constant.
+    #[tokio::test]
+    async fn chunk_count_limit_follows_configured_max() {
+        let backend = Arc::new(RecordingBackend::default());
+        let ctx = make_ctx_with_limit(backend, 2).await;
+        let end = TurnEndHandler;
+        let sid = "deepagents:limit";
+
+        match end
+            .handle(
+                &json!({ "session_id": sid, "kv_transfer_params": { "chunk_hashes": ["a", "b", "c"] } }),
+                &ctx,
+            )
+            .await
+        {
+            EventResult::Err(e) => {
+                assert!(e.contains("exceeds limit of 2"), "unexpected error: {e}")
+            }
+            EventResult::Ok(v) => panic!("3 hashes must exceed a limit of 2, got: {v}"),
+        }
+
+        let r = ok(end
+            .handle(
+                &json!({ "session_id": sid, "kv_transfer_params": { "chunk_hashes": ["a", "b"] } }),
+                &ctx,
+            )
+            .await);
+        assert_eq!(r["chunk_count"].as_u64(), Some(2));
+    }
+
+    // Default limit boundary: exactly DEFAULT_MAX_CHUNK_HASHES is accepted,
+    // one more is rejected.
+    #[tokio::test]
+    async fn default_chunk_count_limit_boundary() {
+        let backend = Arc::new(RecordingBackend::default());
+        let ctx = make_ctx(backend).await;
+        let end = TurnEndHandler;
+        let sid = "deepagents:default-limit";
+        let at_limit: Vec<String> = (0..DEFAULT_MAX_CHUNK_HASHES)
+            .map(|i| format!("h{i}"))
+            .collect();
+        let over_limit: Vec<String> = (0..DEFAULT_MAX_CHUNK_HASHES + 1)
+            .map(|i| format!("h{i}"))
+            .collect();
+
+        match end
+            .handle(
+                &json!({ "session_id": sid, "kv_transfer_params": { "chunk_hashes": over_limit } }),
+                &ctx,
+            )
+            .await
+        {
+            EventResult::Err(_) => {}
+            EventResult::Ok(v) => panic!("over-limit chunk_hashes must be rejected, got: {v}"),
+        }
+
+        let r = ok(end
+            .handle(
+                &json!({ "session_id": sid, "kv_transfer_params": { "chunk_hashes": at_limit } }),
+                &ctx,
+            )
+            .await);
+        assert_eq!(
+            r["chunk_count"].as_u64(),
+            Some(DEFAULT_MAX_CHUNK_HASHES as u64)
+        );
     }
 }

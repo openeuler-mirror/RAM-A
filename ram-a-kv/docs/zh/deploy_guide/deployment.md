@@ -57,6 +57,7 @@ daemon 通过环境变量 `RAM_A_KV_CONFIG` 指定配置文件路径；未设置
 | `debug_enabled` | `false` | 是否写 debug 文件 |
 | `debug_dir` | `kvcache_debug` | debug 文件输出目录 |
 | `auth_token` | （空） | Bearer 令牌；非回环地址监听时**必填** |
+| `max_chunk_hashes` | `32768` | 单次 `turn_end` 允许携带的 `chunk_hashes` 数量上限，超限直接拒绝；`0` 非法（daemon 拒绝启动） |
 
 示例：
 

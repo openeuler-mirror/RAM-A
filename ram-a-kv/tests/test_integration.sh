@@ -151,6 +151,30 @@ emit() {
     echo "$resp" | jq -c '.' 2>/dev/null | sed 's/^/        /'
 }
 
+# Same as emit, but reads the request body from a file (--data-binary) so large
+# payloads do not have to fit in the shell's argument list.
+# Usage: emit_file <name> <expected_ok> <body-file>
+emit_file() {
+    local name="$1"
+    local expected_ok="$2"
+    local file="$3"
+    local resp
+    resp=$(curl -s -X POST "$DAEMON_URL/event" \
+        -H "Content-Type: application/json" \
+        --data-binary @"$file")
+    local actual_ok
+    actual_ok=$(echo "$resp" | jq -r '.ok' 2>/dev/null || echo "INVALID_JSON")
+    if [ "$actual_ok" = "$expected_ok" ]; then
+        echo "  [PASS] $name"
+        PASS=$((PASS + 1))
+    else
+        echo "  [FAIL] $name"
+        echo "        expected ok=$expected_ok, got ok=$actual_ok"
+        echo "        response: $(echo "$resp" | head -c 300)"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # Assert a JSON field value
 # Usage: assert_field <name> <json> <jq-path> <expected>
 assert_field() {
@@ -268,6 +292,13 @@ else
     FAIL=$((FAIL + 1))
 fi
 echo "$list_resp" | jq -c '.data.events | keys' | sed 's/^/        /'
+# turn_start / turn_end must advertise the correlation fields the SDK sends.
+assert_field "turn_start optional lists correlation fields" "$list_resp" \
+    '.data.events.turn_start.optional | sort | join(",")' \
+    'agent_turn_id,event_id,model,model_request_id'
+assert_field "turn_end optional lists correlation fields" "$list_resp" \
+    '.data.events.turn_end.optional | sort | join(",")' \
+    'actrail_capture,agent_turn_id,debug_context,event_id,kv_transfer_params,model,model_request_id'
 
 # ─────────────────────────────────────────────────────────────
 # L1.3 turn_start / turn_end positive case (valid payload)
@@ -444,17 +475,39 @@ emit "turn_end chunk_hashes contains non-string (rejected)" "false" \
     '{"type":"turn_end","session_id":"edge-s1","kv_transfer_params":{"chunk_hashes":["ok",123]}}'
 emit "turn_end with explicit empty chunk_hashes (allowed, clears session)" "true" \
     '{"type":"turn_end","session_id":"edge-clear","kv_transfer_params":{"chunk_hashes":[]}}'
-# chunk_hash length and count limits (hard-coded: 100 bytes per hash, 4096 hashes per request)
-emit "turn_end chunk_hashes with 4097 entries (rejected by count limit)" "false" \
-    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-overflow",kv_transfer_params:{chunk_hashes:[range(4097)|"h"+tostring]}}')"
-emit "turn_end chunk_hashes with exactly 4096 entries (allowed at boundary)" "true" \
-    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-4096",kv_transfer_params:{chunk_hashes:[range(4096)|"h"+tostring]}}')"
+# chunk_hash length and count limits (length hard-coded: 100 bytes per hash;
+# count configurable through max_chunk_hashes, default 32768)
+emit "turn_end chunk_hashes with 32769 entries (rejected by count limit)" "false" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-overflow",kv_transfer_params:{chunk_hashes:[range(32769)|"h"+tostring]}}')"
+emit "turn_end chunk_hashes with exactly 32768 entries (allowed at boundary)" "true" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-limit",kv_transfer_params:{chunk_hashes:[range(32768)|"h"+tostring]}}')"
 emit "turn_end chunk_hash of 101 bytes (rejected by length limit)" "false" \
     "$(jq -ncM '{type:"turn_end",session_id:"edge-len-overflow",kv_transfer_params:{chunk_hashes:[("x"*101)]}}')"
 emit "turn_end chunk_hash of exactly 100 bytes (allowed at boundary)" "true" \
     "$(jq -ncM '{type:"turn_end",session_id:"edge-len-100",kv_transfer_params:{chunk_hashes:[("x"*100)]}}')"
+# actrail_capture.payload is bounded at 8 MiB on its own. Such a request must
+# reach the handler instead of being rejected by the HTTP body limit (the old
+# 2 MiB default answered 413 and lost the whole turn_end).
+jq -ncM '{type:"turn_end",session_id:"edge-capture-8m",kv_transfer_params:{chunk_hashes:["a"]},actrail_capture:{endpoint_key:"chat",payload:{text:("x"*8380000)}}}' \
+    > "$TEST_DIR/capture-8m.json"
+emit_file "turn_end with ~8 MiB actrail_capture payload (accepted, not 413)" "true" \
+    "$TEST_DIR/capture-8m.json"
+# Slightly over the 8 MiB payload cap but still inside the HTTP body limit: the
+# capture is dropped, turn_end must still succeed.
+jq -ncM '{type:"turn_end",session_id:"edge-capture-9m",kv_transfer_params:{chunk_hashes:["a"]},actrail_capture:{endpoint_key:"chat",payload:{text:("x"*9400000)}}}' \
+    > "$TEST_DIR/capture-9m.json"
+emit_file "turn_end with ~9 MiB actrail_capture payload (turn_end still ok)" "true" \
+    "$TEST_DIR/capture-9m.json"
 emit "session_map nonexistent session" "false" \
     '{"type":"session_map","session_id":"nonexistent-xxx"}'
+# /actrail/report is only available when actrail_reporter_lib is configured;
+# an unset library must fail instead of rendering a report (issue #6).
+report_unconfigured=$(curl -s -X POST "$DAEMON_URL/actrail/report" \
+    -H "Content-Type: application/json" -d '{"analysis":"analysis.json"}')
+assert_field "report without actrail_reporter_lib fails" \
+    "$report_unconfigured" '.ok' 'false'
+assert_field "report failure names the missing config" \
+    "$report_unconfigured" '.error' 'actrail_reporter_lib not configured'
 # session_close is lenient on unknown sessions.
 emit "session_close nonexistent session (lenient ok=true)" "true" \
     '{"type":"session_close","session_id":"nonexistent-xxx"}'
@@ -465,9 +518,14 @@ curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
     -d '{"type":"session_close","session_id":"edge-clear"}' > /dev/null
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
-    -d '{"type":"session_close","session_id":"edge-count-4096"}' > /dev/null
+    -d '{"type":"session_close","session_id":"edge-count-limit"}' > /dev/null
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
     -d '{"type":"session_close","session_id":"edge-len-100"}' > /dev/null
+curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
+    -d '{"type":"session_close","session_id":"edge-capture-8m"}' > /dev/null
+curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
+    -d '{"type":"session_close","session_id":"edge-capture-9m"}' > /dev/null
+rm -f "$TEST_DIR/capture-8m.json" "$TEST_DIR/capture-9m.json"
 
 # ─────────────────────────────────────────────────────────────
 # L1.7b regression: duplicate hashes inside one session must not inflate refcount
@@ -682,6 +740,70 @@ final=$(curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" 
     -d '{"type":"health"}')
 echo "$final" | jq -c '.' | sed 's/^/        /'
 assert_field "final sessions_count=0" "$final" '.data.sessions_count' '0'
+
+# ─────────────────────────────────────────────────────────────
+# L1.11 configurable chunk count limit (max_chunk_hashes)
+# ─────────────────────────────────────────────────────────────
+echo ""
+echo "=== L1.11 configurable chunk count limit ==="
+cat "$TEST_DIR/config.toml" > "$TEST_DIR/config-low.toml"
+echo 'max_chunk_hashes = 8' >> "$TEST_DIR/config-low.toml"
+kill "$DAEMON_PID" 2>/dev/null || true
+wait "$DAEMON_PID" 2>/dev/null || true
+sleep 0.5
+RAM_A_KV_CONFIG="$TEST_DIR/config-low.toml" "$DAEMON_BIN" > "$TEST_DIR/daemon-low-limit.log" 2>&1 &
+DAEMON_PID=$!
+sleep 1
+emit "turn_end chunk_hashes with 9 entries (rejected: max_chunk_hashes=8)" "false" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-low-overflow",kv_transfer_params:{chunk_hashes:[range(9)|"h"+tostring]}}')"
+emit "turn_end chunk_hashes with exactly 8 entries (allowed: max_chunk_hashes=8)" "true" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-low-limit",kv_transfer_params:{chunk_hashes:[range(8)|"h"+tostring]}}')"
+emit "turn_end chunk_hash of 101 bytes (length limit still hard-coded)" "false" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-low-len",kv_transfer_params:{chunk_hashes:[("x"*101)]}}')"
+curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
+    -d '{"type":"session_close","session_id":"edge-low-limit"}' > /dev/null
+
+# Restore the original config for any later run.
+kill "$DAEMON_PID" 2>/dev/null || true
+wait "$DAEMON_PID" 2>/dev/null || true
+sleep 0.5
+RAM_A_KV_CONFIG="$TEST_DIR/config.toml" "$DAEMON_BIN" > "$TEST_DIR/daemon-restored.log" 2>&1 &
+DAEMON_PID=$!
+sleep 1
+
+# ─────────────────────────────────────────────────────────────
+# L1.12 SIGINT shuts the daemon down
+# ─────────────────────────────────────────────────────────────
+echo ""
+echo "=== L1.12 SIGINT shutdown ==="
+# The daemon is started as a background job of a non-interactive shell, which
+# inherits SIG_IGN for SIGINT; the daemon must install its own handler so
+# `kill -INT` still stops it (regression: SIGINT was a no-op, issue #5).
+kill -INT "$DAEMON_PID" 2>/dev/null || true
+sigint_exited=0
+for _ in $(seq 1 50); do
+    if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
+        sigint_exited=1
+        break
+    fi
+    sleep 0.1
+done
+if [ "$sigint_exited" = "1" ]; then
+    echo "  [PASS] daemon exits on SIGINT"
+    PASS=$((PASS + 1))
+else
+    echo "  [FAIL] daemon still running 5s after SIGINT"
+    FAIL=$((FAIL + 1))
+    kill -9 "$DAEMON_PID" 2>/dev/null || true
+fi
+wait "$DAEMON_PID" 2>/dev/null || true
+if grep -q "received SIGINT, shutting down" "$TEST_DIR/daemon-restored.log"; then
+    echo "  [PASS] SIGINT shutdown is logged"
+    PASS=$((PASS + 1))
+else
+    echo "  [FAIL] no SIGINT shutdown log entry"
+    FAIL=$((FAIL + 1))
+fi
 
 # ─────────────────────────────────────────────────────────────
 # summary

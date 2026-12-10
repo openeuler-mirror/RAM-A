@@ -239,7 +239,7 @@ def check_regressions():
     state = middleware.before_agent({'messages': []}, SimpleNamespace(context={}))
     middleware.wrap_model_call(no_id.override(state=state), lambda r: response)
     require(not events, 'anonymous invocation must not persist cache mappings')
-    for values in (None, [], 'wrong', [''], ['x' * 101], ['x'] * 1001, ['\ud800']):
+    for values in (None, [], 'wrong', [''], ['x' * 101], ['x'] * 32769, ['\ud800']):
         invalid = ModelResponse(result=[AIMessage(content='reply', response_metadata={
             'kv_transfer_params': {'ucm_block_ids': values}})])
         events.clear()
@@ -249,6 +249,16 @@ def check_regressions():
         # ['turn_start', 'turn_end'], not ['turn_start'].
         require([e['type'] for e in events] == ['turn_start', 'turn_end'], events)
         require(events[-1]['kv_transfer_params']['chunk_hashes'] is None, events[-1])
+    # The chunk count limit follows the client's max_chunk_hashes.
+    limited = RamAKvMiddleware(RamAClient('http://ram-a.test', transport=transport, max_chunk_hashes=4),
+                               cache_identity_provider=lambda _ctx, _resp: ['x'] * 5)
+    events.clear()
+    limited.wrap_model_call(request, lambda r: response)
+    require('kv_transfer_params' not in events[-1], events[-1])
+    limited.cache_identity_provider = lambda _ctx, _resp: ['x'] * 4
+    events.clear()
+    limited.wrap_model_call(request, lambda r: response)
+    require(events[-1]['kv_transfer_params']['chunk_hashes'] == ['x'] * 4, events[-1])
     def broken(*_args):
         raise RuntimeError('failure')
     middleware.cache_identity_provider = broken

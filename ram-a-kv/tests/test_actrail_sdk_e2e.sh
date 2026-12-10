@@ -8,7 +8,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d -t ram-a-kv-sdk-test-XXXXXX)"
 trap 'rm -rf "$WORK"; kill "${DAEMON_PID:-}" 2>/dev/null || true' EXIT
 
-SO="$ROOT/actrail-kv/target/release/libactrail_receiver.so"
+SO="${ACTRAIL_RECEIVER_LIB:-$ROOT/actrail-kv/target/release/libactrail_receiver.so}"
+# macOS builds the cdylib as .dylib instead of .so; both are loadable by the daemon.
+if [[ ! -f "$SO" && -f "${SO%.so}.dylib" ]]; then
+    SO="${SO%.so}.dylib"
+fi
 DAEMON_BIN="$ROOT/target/release/ram-a-kv"
 
 echo "== 测试目录: $WORK =="
@@ -164,6 +168,63 @@ if [[ "$RECORD_COUNT2" -ne 1 ]]; then
     exit 1
 fi
 echo "✓ 无 actrail_capture 的 turn_end 不产生采集记录（仍为 1 条）"
+
+# 9. payload 上限 8 MiB：8 MiB 以内正常落盘
+echo "== 发送 turn_end 事件（actrail_capture.payload ≈ 8 MiB，应落盘）=="
+python3 - "$WORK/capture-8m.json" <<'PY'
+import json, sys
+payload = {"text": "x" * 8380000}
+json.dump({"type": "turn_end", "session_id": "test-session-1",
+           "kv_transfer_params": {"chunk_hashes": ["hash-d"]},
+           "actrail_capture": {"endpoint_key": "test-endpoint",
+                               "payload": payload}}, open(sys.argv[1], "w"))
+PY
+curl -sf -X POST http://127.0.0.1:6998/event -H 'Content-Type: application/json' \
+    --data-binary @"$WORK/capture-8m.json" | grep -q '"ok":true' || {
+    echo "FAIL: ~8 MiB payload 的 turn_end 失败（不应被 HTTP body 上限拒绝）"
+    exit 1
+}
+DEADLINE=$(( $(date +%s) + 15 ))
+RECORD_COUNT3=0
+while [[ $(date +%s) -lt $DEADLINE ]]; do
+    RECORD_COUNT3=$(sqlite3 "$SQLITE_PATH" "SELECT COUNT(*) FROM captures;" 2>/dev/null || echo 0)
+    [[ "$RECORD_COUNT3" -ge 2 ]] && break
+    sleep 0.3
+done
+if [[ "$RECORD_COUNT3" -ne 2 ]]; then
+    echo "FAIL: ~8 MiB payload 未落盘，记录数 $RECORD_COUNT3（期望 2）"
+    cat "$WORK/daemon.log"
+    exit 1
+fi
+echo "✓ ~8 MiB payload 落盘（记录数 2）"
+
+# 10. 超过 8 MiB：capture 丢弃，turn_end 仍成功且不落盘
+echo "== 发送 turn_end 事件（payload ≈ 9.4 MiB，应丢弃 capture）=="
+python3 - "$WORK/capture-9m.json" <<'PY'
+import json, sys
+payload = {"text": "x" * 9400000}
+json.dump({"type": "turn_end", "session_id": "test-session-1",
+           "kv_transfer_params": {"chunk_hashes": ["hash-e"]},
+           "actrail_capture": {"endpoint_key": "test-endpoint",
+                               "payload": payload}}, open(sys.argv[1], "w"))
+PY
+curl -sf -X POST http://127.0.0.1:6998/event -H 'Content-Type: application/json' \
+    --data-binary @"$WORK/capture-9m.json" | grep -q '"ok":true' || {
+    echo "FAIL: 超限 payload 的 turn_end 必须仍然成功（仅丢弃 capture）"
+    exit 1
+}
+sleep 1
+RECORD_COUNT4=$(sqlite3 "$SQLITE_PATH" "SELECT COUNT(*) FROM captures;" 2>/dev/null || echo 0)
+if [[ "$RECORD_COUNT4" -ne 2 ]]; then
+    echo "FAIL: 超限 payload 不应落盘，记录数 $RECORD_COUNT4（期望 2）"
+    exit 1
+fi
+grep -q "actrail capture dropped: payload exceeds limit" "$WORK/daemon.log" || {
+    echo "FAIL: daemon 日志缺少 capture 丢弃告警"
+    cat "$WORK/daemon.log"
+    exit 1
+}
+echo "✓ 超限 payload 被丢弃，turn_end 仍成功（记录数仍为 2）"
 
 echo ""
 echo "============================================"

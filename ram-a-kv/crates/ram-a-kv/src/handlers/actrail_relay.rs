@@ -127,3 +127,65 @@ pub struct ActrailCapture {
     pub agent_key: Option<String>,
     pub payload: Value,
 }
+
+/// Maximum serialized size of `actrail_capture.payload` that is relayed.
+/// Mirrors the actrail-kv receiver's default request-body limit (8 MiB, see
+/// `DEFAULT_MAX_PAYLOAD_BYTES`). A larger capture is dropped with a warning
+/// while turn_end itself still succeeds, so an oversized debug payload can
+/// never fail the KV transfer flow.
+pub(crate) const MAX_CAPTURE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+/// Serialized byte length of the capture payload; `None` when the value cannot
+/// be serialized (such a capture can never be relayed). The length is counted
+/// while streaming instead of buffering, so a large payload costs no extra
+/// allocation.
+pub(crate) fn capture_payload_bytes(capture: &ActrailCapture) -> Option<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, &capture.payload)
+        .ok()
+        .map(|_| counter.0)
+}
+
+/// True when the capture payload fits `limit` bytes.
+pub(crate) fn capture_within_limit(capture: &ActrailCapture, limit: usize) -> bool {
+    capture_payload_bytes(capture).is_some_and(|n| n <= limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn capture(payload: Value) -> ActrailCapture {
+        ActrailCapture {
+            endpoint_key: "chat".into(),
+            agent_key: None,
+            payload,
+        }
+    }
+
+    #[test]
+    fn payload_limit_is_inclusive_and_measures_serialized_bytes() {
+        let capture = capture(serde_json::json!({"text": "x".repeat(100)}));
+        let bytes = capture_payload_bytes(&capture).expect("payload must serialize");
+        assert!(capture_within_limit(&capture, bytes), "size == limit must pass");
+        assert!(
+            !capture_within_limit(&capture, bytes - 1),
+            "size > limit must be dropped"
+        );
+    }
+
+    #[test]
+    fn default_limit_is_eight_mib() {
+        assert_eq!(MAX_CAPTURE_PAYLOAD_BYTES, 8 * 1024 * 1024);
+    }
+}

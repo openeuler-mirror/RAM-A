@@ -165,6 +165,8 @@ ram-a-kv 通过 `actrail-kv-sdk` 的 `ReceiverFactory::create(SdkConfig)` 加载
 
 `Receiver` 实例用 `Arc<Mutex<Receiver>>` 共享，临界区仅覆盖 `submit()` 调用，锁竞争极小。
 
+`actrail_capture.payload` 单独限制为 **8 MiB**（序列化后的字节数，与 actrail-kv receiver 的 `DEFAULT_MAX_PAYLOAD_BYTES` 对齐）：daemon 的 HTTP body 上限按「chunk_hashes 上限 + 8 MiB + 2 MiB 余量」计算，因此 8 MiB 以内的 capture 可以正常落盘；超过 8 MiB 的 capture 会被丢弃并打印 `actrail capture dropped: payload exceeds limit` 警告，`turn_end` 本身仍返回成功，不影响 KV 引用更新与驱逐。
+
 ### 分析（analyzer）
 
 `POST /actrail/analyze` 每次请求创建一个短生命周期 `Analyzer` 实例：

@@ -33,6 +33,7 @@ use crate::backend::ucm::UCMBackend;
 use crate::daemon_config::DaemonConfig;
 use crate::event_registry::AppContext;
 use crate::event_registry::EventRegistry;
+use crate::handlers::actrail_relay::MAX_CAPTURE_PAYLOAD_BYTES;
 use crate::handlers::agent_event::AgentEventHandler;
 use crate::handlers::health::HealthHandler;
 use crate::handlers::session_close::SessionCloseHandler;
@@ -42,6 +43,7 @@ use crate::handlers::session_map::SessionMapHandler;
 use crate::handlers::session_suspend::SessionSuspendHandler;
 use crate::handlers::snapshot_restore::SnapshotRestoreHandler;
 use crate::handlers::turn_end::TurnEndHandler;
+use crate::handlers::turn_end::MAX_CHUNK_HASH_LEN;
 use crate::handlers::turn_start::TurnStartHandler;
 
 use api::AppState;
@@ -115,6 +117,41 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+// Resolves when the daemon should shut down. The handlers are installed
+// explicitly instead of relying on the default disposition: a daemon started as
+// a background job of a non-interactive shell inherits SIG_IGN for SIGINT, so
+// without an explicit handler `kill -INT` is a no-op and the process never
+// exits (issue #5). Registering the signal replaces that inherited ignore.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigint = match signal(SignalKind::interrupt()) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to install SIGINT handler");
+                return std::future::pending::<()>().await;
+            }
+        };
+        let mut sigterm = match signal(SignalKind::terminate()) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to install SIGTERM handler");
+                return std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = sigint.recv() => tracing::info!("received SIGINT, shutting down"),
+            _ = sigterm.recv() => tracing::info!("received SIGTERM, shutting down"),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("received interrupt, shutting down");
+    }
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
@@ -126,6 +163,11 @@ async fn main() {
             std::process::exit(1);
         }
     };
+
+    if let Err(e) = config.validate() {
+        tracing::error!(error = %e, "refusing to start: invalid config");
+        std::process::exit(1);
+    }
 
     // Refuse to start when the daemon would expose an unauthenticated /event
     // endpoint to non-loopback callers.
@@ -231,6 +273,7 @@ async fn main() {
         session_store: session_store.clone(),
         actrail_sink,
         turn_start_prefetch_async: config.turn_start_prefetch_async,
+        max_chunk_hashes: config.max_chunk_hashes,
     });
 
     let app_state = Arc::new(AppState {
@@ -244,11 +287,26 @@ async fn main() {
     });
 
     // Single route: everything flows through POST /event and the registry dispatches by "type".
+    // axum's default body limit (2MiB) would reject a legal turn_end before the
+    // handler ever sees it, so the limit covers the two independently bounded
+    // payloads plus 2MiB headroom for debug_context:
+    //   - chunk_hashes at the count cap, each at the 100-byte length cap;
+    //   - actrail_capture.payload at its 8MiB cap.
+    const MIB: usize = 1024 * 1024;
+    let chunk_bytes = config
+        .max_chunk_hashes
+        .saturating_mul(MAX_CHUNK_HASH_LEN + 8);
+    let body_limit = chunk_bytes
+        .max(2 * MIB)
+        .saturating_add(MAX_CAPTURE_PAYLOAD_BYTES)
+        .saturating_add(2 * MIB);
+
     let app = Router::new()
         .route("/event", post(api::handle_event))
         .route("/actrail/analyze", post(actrail_api::handle_analyze))
         .route("/actrail/report", post(actrail_api::handle_report))
         .with_state(app_state.clone())
+        .layer(axum::extract::DefaultBodyLimit::max(body_limit))
         .layer(middleware::from_fn_with_state(app_state, require_auth));
 
     tracing::info!(addr = %config.listen_addr, noop = config.noop_backend, "ram-a-kv daemon starting");
@@ -258,10 +316,14 @@ async fn main() {
             tracing::error!(addr = %config.listen_addr, error = %e, "failed to bind listen address");
             panic!("cannot bind listen address {}", config.listen_addr)
         });
-    axum::serve(listener, app).await.unwrap_or_else(|e| {
-        tracing::error!(error = %e, "server terminated with error");
-        std::process::exit(1);
-    });
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(error = %e, "server terminated with error");
+            std::process::exit(1);
+        });
+    tracing::info!("ram-a-kv daemon stopped");
 }
 
 #[cfg(test)]
