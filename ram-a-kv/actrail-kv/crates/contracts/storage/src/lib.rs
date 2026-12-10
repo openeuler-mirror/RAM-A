@@ -7,10 +7,10 @@ pub use backends::{
     NdjsonConfig, NdjsonConfigOverrides, NdjsonRetentionConfig, NdjsonRetentionConfigOverrides,
     SqliteConfig, SqliteConfigOverrides, SqliteRetentionConfig, SqliteRetentionConfigOverrides,
 };
-use config_contract::{Config, RootConfig};
 pub use resolved::{ResolvedStorageConfig, RetentionConfig};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use toml_config_fill::{Config, RootConfig};
 
 #[derive(Clone, Debug, Serialize, Config)]
 #[serde(default)]
@@ -41,7 +41,7 @@ pub enum StorageBackendKind {
     Ndjson,
 }
 
-impl config_contract::ConfigField for StorageBackendKind {
+impl toml_config_fill::ConfigField for StorageBackendKind {
     type Overrides = Self;
 }
 

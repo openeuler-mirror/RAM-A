@@ -3,9 +3,9 @@
 use std::fs;
 use std::path::Path;
 
-use config_contract::{toml_edit::DocumentMut, Config, ConfigError, ConfigState, RootConfig};
 use serde::Serialize;
 use tempfile::tempdir;
+use toml_config_fill::{toml_edit::DocumentMut, Config, ConfigError, ConfigState, RootConfig};
 
 #[derive(Debug, PartialEq, Serialize, Config)]
 struct A {

@@ -1,8 +1,8 @@
 //! 本文件定义接收器的 TOML 配置模型与默认值。
 
 use anyhow::{bail, Result};
-use config_contract::{Config, RootConfig};
 use serde::Serialize;
+use toml_config_fill::{Config, RootConfig};
 
 /// 默认监听地址，与历史 CLI 默认一致。
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8080";

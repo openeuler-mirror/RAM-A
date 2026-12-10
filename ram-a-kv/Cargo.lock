@@ -65,8 +65,8 @@ name = "analysis-contract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "config-contract",
  "serde",
+ "toml-config-fill",
 ]
 
 [[package]]
@@ -223,9 +223,9 @@ checksum = "b4388bee8683e3d04af747c73422af53102d2bd24d9eadb6cbc100baef4b43f8"
 
 [[package]]
 name = "bumpalo"
-version = "3.20.3"
+version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bytes"
@@ -264,28 +264,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "rand_core",
-]
-
-[[package]]
-name = "config-contract"
-version = "0.1.0"
-dependencies = [
- "config-contract-derive",
- "serde",
- "tempfile",
- "thiserror 1.0.69",
- "time",
- "toml_edit",
-]
-
-[[package]]
-name = "config-contract-derive"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_derive_internals",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -868,9 +846,9 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pkg-config"
-version = "0.3.33"
+version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "potential_utf"
@@ -1043,8 +1021,8 @@ dependencies = [
 name = "report-contract"
 version = "0.1.0"
 dependencies = [
- "config-contract",
  "serde",
+ "toml-config-fill",
 ]
 
 [[package]]
@@ -1321,11 +1299,11 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "storage-contract"
 version = "0.1.0"
 dependencies = [
- "config-contract",
  "same-file",
  "serde",
  "thiserror 1.0.69",
  "time",
+ "toml-config-fill",
 ]
 
 [[package]]
@@ -1539,6 +1517,32 @@ dependencies = [
  "serde_spanned",
  "toml_datetime",
  "toml_edit",
+]
+
+[[package]]
+name = "toml-config-fill"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42d8bd48d9b56b349cfc596a256387ed7e48093e478e8c4d6f4de0e4bc05c5a3"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "toml-config-fill-derive",
+ "toml_edit",
+]
+
+[[package]]
+name = "toml-config-fill-derive"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85d1ba0093bc8b7ea786e813b699e4671062cd5344e752da1dc8a9b1bed3562f"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2039,18 +2043,18 @@ dependencies = [
 
 [[package]]
 name = "zerocopy"
-version = "0.8.54"
+version = "0.8.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7cbbc0a705a0fd05cc3676525980d2bf5a9bc4adac6d6475209a7887cf59d19"
+checksum = "556764e583adb45a9f8d413c2a147fa7e8d821e48e12b14fd560b607998b75eb"
 dependencies = [
  "zerocopy-derive",
 ]
 
 [[package]]
 name = "zerocopy-derive"
-version = "0.8.54"
+version = "0.8.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2e817b7b52d0c7358d3246da9d69935ebb18116b2b102b4230dac079b4862f5"
+checksum = "f2ab42fc20575779bd240faa45f94a74256f755c0fa9e89f0ede20d91d0cdfc1"
 dependencies = [
  "proc-macro2",
  "quote",

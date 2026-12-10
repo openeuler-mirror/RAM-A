@@ -1,7 +1,7 @@
 //! 导出命令的输出路径与采集记录筛选配置。
-use config_contract::{Config, RootConfig};
 use serde::Serialize;
 use std::path::PathBuf;
+use toml_config_fill::{Config, RootConfig};
 
 #[derive(Serialize, Config)]
 #[serde(default)]

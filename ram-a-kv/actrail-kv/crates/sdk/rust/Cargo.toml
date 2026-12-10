@@ -31,3 +31,7 @@ path = "examples/sdk_probe.rs"
 [[test]]
 name = "default_settings"
 path = "../../../tests/integration/sdk/default_settings.rs"
+
+[[test]]
+name = "concurrency"
+path = "../../../tests/integration/sdk/concurrency.rs"

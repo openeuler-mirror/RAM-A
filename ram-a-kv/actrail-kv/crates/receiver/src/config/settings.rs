@@ -1,8 +1,8 @@
 //! Receiver 的文件配置入口与 HTTP 配置组合。
 use super::ReceiverConfig;
-use config_contract::{Config, RootConfig};
 use serde::Serialize;
 use std::path::PathBuf;
+use toml_config_fill::{Config, RootConfig};
 
 #[derive(Clone, Debug, Default, Serialize, Config)]
 #[serde(default)]
