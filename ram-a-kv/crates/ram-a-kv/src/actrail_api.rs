@@ -205,9 +205,24 @@ struct ReportEntry {
 }
 
 pub async fn handle_report(
-    State(_state): State<std::sync::Arc<AppState>>,
+    State(state): State<std::sync::Arc<AppState>>,
     Json(req): Json<ReportRequest>,
 ) -> Json<EventResponse> {
+    // Calling actrail-kv-reporter directly means the endpoint would work even
+    // without the configured library, so gate on it explicitly: an unset or
+    // empty `actrail_reporter_lib` must fail instead of silently rendering a
+    // report (issue #6). This mirrors handle_analyze.
+    if state
+        .actrail_reporter_lib
+        .as_deref()
+        .map_or(true, |lib| lib.trim().is_empty())
+    {
+        return Json(EventResponse::error(
+            Some("actrail_report"),
+            "actrail_reporter_lib not configured",
+        ));
+    }
+
     let base_dir = match config_base_dir() {
         Ok(d) => d,
         Err(e) => return Json(EventResponse::error(Some("actrail_report"), &e)),

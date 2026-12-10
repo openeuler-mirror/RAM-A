@@ -12,6 +12,13 @@ trap 'rm -rf "$WORK"; kill "${DAEMON_PID:-}" 2>/dev/null || true' EXIT
 RECEIVER_SO="$ROOT/actrail-kv/target/release/libactrail_receiver.so"
 ANALYZER_SO="$ROOT/actrail-kv/target/release/libactrail_analyzer.so"
 REPORTER_SO="$ROOT/actrail-kv/target/release/libactrail_reporter.so"
+# macOS builds cdylibs as .dylib; fall back to that name when the .so is absent.
+for name in RECEIVER_SO ANALYZER_SO REPORTER_SO; do
+    lib="${!name}"
+    if [[ ! -f "$lib" && -f "${lib%.so}.dylib" ]]; then
+        printf -v "$name" '%s' "${lib%.so}.dylib"
+    fi
+done
 DAEMON_BIN="$ROOT/target/release/ram-a-kv"
 
 echo "== 测试目录: $WORK =="
@@ -161,7 +168,7 @@ ANALYSIS2_PATH=$(echo "$ANALYZE2_RESP" | python3 -c "import json,sys; print(json
 echo "✓ 筛选分析成功"
 
 # 10. 测试未配置时的错误响应
-echo "== 测试 analyzer 未配置时的错误 =="
+echo "== 测试 analyzer / reporter 未配置时的错误 =="
 # 需要一个不配 analyzer_lib 的 daemon 实例（用不同端口）
 cat > "$WORK/daemon2.toml" <<EOF
 listen_addr = "127.0.0.1:6999"
@@ -178,7 +185,16 @@ for i in $(seq 1 20); do
 done
 ERR_RESP=$(curl -sf -X POST http://127.0.0.1:6999/actrail/analyze -H 'Content-Type: application/json' -d '{}')
 echo "$ERR_RESP" | grep -q 'actrail_analyzer_lib not configured' || { echo "FAIL: expected not configured error, got: $ERR_RESP"; exit 1; }
-echo "✓ 未配置时返回错误"
+echo "✓ analyze 未配置时返回错误"
+
+# /actrail/report 同样要求配置 actrail_reporter_lib：未配置时必须失败，
+# 且不能写出报告文件（issue #6）。
+ERR_REPORT_RESP=$(curl -sf -X POST http://127.0.0.1:6999/actrail/report -H 'Content-Type: application/json' \
+    -d "{\"analysis\": \"$ANALYSIS_PATH\", \"format\": \"html\", \"output\": \"report-unconfigured.html\"}")
+echo "$ERR_REPORT_RESP" | grep -q 'actrail_reporter_lib not configured' || { echo "FAIL: expected reporter not configured error, got: $ERR_REPORT_RESP"; exit 1; }
+echo "$ERR_REPORT_RESP" | grep -q '"ok":false' || { echo "FAIL: report without reporter lib must fail, got: $ERR_REPORT_RESP"; exit 1; }
+[[ ! -f "$WORK/report-unconfigured.html" ]] || { echo "FAIL: 未配置 reporter 时不应生成报告文件"; exit 1; }
+echo "✓ report 未配置时返回错误且不生成文件"
 kill "$DAEMON2_PID" 2>/dev/null || true
 
 echo ""

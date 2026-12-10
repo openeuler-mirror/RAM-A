@@ -500,6 +500,14 @@ emit_file "turn_end with ~9 MiB actrail_capture payload (turn_end still ok)" "tr
     "$TEST_DIR/capture-9m.json"
 emit "session_map nonexistent session" "false" \
     '{"type":"session_map","session_id":"nonexistent-xxx"}'
+# /actrail/report is only available when actrail_reporter_lib is configured;
+# an unset library must fail instead of rendering a report (issue #6).
+report_unconfigured=$(curl -s -X POST "$DAEMON_URL/actrail/report" \
+    -H "Content-Type: application/json" -d '{"analysis":"analysis.json"}')
+assert_field "report without actrail_reporter_lib fails" \
+    "$report_unconfigured" '.ok' 'false'
+assert_field "report failure names the missing config" \
+    "$report_unconfigured" '.error' 'actrail_reporter_lib not configured'
 # session_close is lenient on unknown sessions.
 emit "session_close nonexistent session (lenient ok=true)" "true" \
     '{"type":"session_close","session_id":"nonexistent-xxx"}'
