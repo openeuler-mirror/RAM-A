@@ -71,6 +71,9 @@ RAM_A_KV_CONFIG=/path/to/config.toml ./target/release/ram-a-kv
 - `ram-a-kv daemon starting`（启动，带 addr 与 noop 标志）
 - `ram-a-kv event received`（收到事件，带 type / session_id）
 - `ram-a-kv event completed` / `ram-a-kv event failed`（处理结果）
+- `received SIGINT/SIGTERM, shutting down` → `ram-a-kv daemon stopped`（优雅退出）
+
+daemon 自行安装 `SIGINT` / `SIGTERM` 处理：即使它是作为非交互 shell 的后台任务启动（此时子进程会继承 `SIG_IGN`，默认忽略 SIGINT），`kill -INT` 也能让进程正常退出。
 
 ## 6. HTTP API
 

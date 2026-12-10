@@ -117,6 +117,41 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+// Resolves when the daemon should shut down. The handlers are installed
+// explicitly instead of relying on the default disposition: a daemon started as
+// a background job of a non-interactive shell inherits SIG_IGN for SIGINT, so
+// without an explicit handler `kill -INT` is a no-op and the process never
+// exits (issue #5). Registering the signal replaces that inherited ignore.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigint = match signal(SignalKind::interrupt()) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to install SIGINT handler");
+                return std::future::pending::<()>().await;
+            }
+        };
+        let mut sigterm = match signal(SignalKind::terminate()) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to install SIGTERM handler");
+                return std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = sigint.recv() => tracing::info!("received SIGINT, shutting down"),
+            _ = sigterm.recv() => tracing::info!("received SIGTERM, shutting down"),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("received interrupt, shutting down");
+    }
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
@@ -281,10 +316,14 @@ async fn main() {
             tracing::error!(addr = %config.listen_addr, error = %e, "failed to bind listen address");
             panic!("cannot bind listen address {}", config.listen_addr)
         });
-    axum::serve(listener, app).await.unwrap_or_else(|e| {
-        tracing::error!(error = %e, "server terminated with error");
-        std::process::exit(1);
-    });
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(error = %e, "server terminated with error");
+            std::process::exit(1);
+        });
+    tracing::info!("ram-a-kv daemon stopped");
 }
 
 #[cfg(test)]

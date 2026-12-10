@@ -764,6 +764,40 @@ DAEMON_PID=$!
 sleep 1
 
 # ─────────────────────────────────────────────────────────────
+# L1.12 SIGINT shuts the daemon down
+# ─────────────────────────────────────────────────────────────
+echo ""
+echo "=== L1.12 SIGINT shutdown ==="
+# The daemon is started as a background job of a non-interactive shell, which
+# inherits SIG_IGN for SIGINT; the daemon must install its own handler so
+# `kill -INT` still stops it (regression: SIGINT was a no-op, issue #5).
+kill -INT "$DAEMON_PID" 2>/dev/null || true
+sigint_exited=0
+for _ in $(seq 1 50); do
+    if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
+        sigint_exited=1
+        break
+    fi
+    sleep 0.1
+done
+if [ "$sigint_exited" = "1" ]; then
+    echo "  [PASS] daemon exits on SIGINT"
+    PASS=$((PASS + 1))
+else
+    echo "  [FAIL] daemon still running 5s after SIGINT"
+    FAIL=$((FAIL + 1))
+    kill -9 "$DAEMON_PID" 2>/dev/null || true
+fi
+wait "$DAEMON_PID" 2>/dev/null || true
+if grep -q "received SIGINT, shutting down" "$TEST_DIR/daemon-restored.log"; then
+    echo "  [PASS] SIGINT shutdown is logged"
+    PASS=$((PASS + 1))
+else
+    echo "  [FAIL] no SIGINT shutdown log entry"
+    FAIL=$((FAIL + 1))
+fi
+
+# ─────────────────────────────────────────────────────────────
 # summary
 # ─────────────────────────────────────────────────────────────
 echo ""
