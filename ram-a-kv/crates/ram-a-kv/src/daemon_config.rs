@@ -64,10 +64,17 @@ pub struct DaemonConfig {
     // refcount==0 chunks are evicted from the backend). Pinned (suspended)
     // sessions are never chosen. 0 disables the cap.
     // Default 2000 keeps a typical session (~200 chunk hashes) at ~120MB,
-    // well under a 2GB budget; tune down toward ~1250 when sessions routinely
-    // approach the 4096-chunk API limit.
+    // well under a 2GB budget; tune down toward ~125 when sessions routinely
+    // approach the `max_chunk_hashes` limit.
     #[serde(default = "default_max_sessions")]
     pub max_sessions: usize,
+    // Upper bound on the number of chunk_hashes a single turn_end request may
+    // carry. Longer sessions (bigger context, smaller block size) need a higher
+    // cap; oversized requests are rejected before reaching the manager. 0 is
+    // invalid (the cap is never disabled, so a buggy client cannot blow up
+    // memory or stall eviction).
+    #[serde(default = "default_max_chunk_hashes")]
+    pub max_chunk_hashes: usize,
     // Path to libactrail_receiver.so. When non-empty, the daemon loads the
     // actrail-kv receiver SDK in-process and forwards turn_end captures to it
     // (fire-and-forget). When empty, actrail integration is disabled.
@@ -115,6 +122,10 @@ fn default_max_sessions() -> usize {
     2000
 }
 
+fn default_max_chunk_hashes() -> usize {
+    crate::handlers::turn_end::DEFAULT_MAX_CHUNK_HASHES
+}
+
 impl Default for DaemonConfig {
     fn default() -> Self {
         Self {
@@ -131,6 +142,7 @@ impl Default for DaemonConfig {
             turn_start_prefetch_async: false,
             auth_token: String::new(),
             max_sessions: default_max_sessions(),
+            max_chunk_hashes: default_max_chunk_hashes(),
             actrail_sdk_lib: None,
             actrail_analyzer_lib: None,
             actrail_reporter_lib: None,
@@ -147,5 +159,39 @@ impl DaemonConfig {
                 message: e.to_string(),
             },
         )
+    }
+
+    // Reject values that would remove an input bound the daemon relies on.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.max_chunk_hashes == 0 {
+            return Err("max_chunk_hashes must be greater than 0".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_chunk_hashes_defaults_and_overrides() {
+        let default = DaemonConfig::from_toml_str("").expect("empty TOML must parse");
+        assert_eq!(
+            default.max_chunk_hashes,
+            crate::handlers::turn_end::DEFAULT_MAX_CHUNK_HASHES
+        );
+        default.validate().expect("default config must be valid");
+
+        let custom =
+            DaemonConfig::from_toml_str("max_chunk_hashes = 8").expect("override must parse");
+        assert_eq!(custom.max_chunk_hashes, 8);
+        custom.validate().expect("custom config must be valid");
+    }
+
+    #[test]
+    fn validate_rejects_zero_max_chunk_hashes() {
+        let cfg = DaemonConfig::from_toml_str("max_chunk_hashes = 0").expect("TOML must parse");
+        assert!(cfg.validate().is_err(), "0 must be rejected");
     }
 }

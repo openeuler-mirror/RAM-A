@@ -444,11 +444,12 @@ emit "turn_end chunk_hashes contains non-string (rejected)" "false" \
     '{"type":"turn_end","session_id":"edge-s1","kv_transfer_params":{"chunk_hashes":["ok",123]}}'
 emit "turn_end with explicit empty chunk_hashes (allowed, clears session)" "true" \
     '{"type":"turn_end","session_id":"edge-clear","kv_transfer_params":{"chunk_hashes":[]}}'
-# chunk_hash length and count limits (hard-coded: 100 bytes per hash, 4096 hashes per request)
-emit "turn_end chunk_hashes with 4097 entries (rejected by count limit)" "false" \
-    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-overflow",kv_transfer_params:{chunk_hashes:[range(4097)|"h"+tostring]}}')"
-emit "turn_end chunk_hashes with exactly 4096 entries (allowed at boundary)" "true" \
-    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-4096",kv_transfer_params:{chunk_hashes:[range(4096)|"h"+tostring]}}')"
+# chunk_hash length and count limits (length hard-coded: 100 bytes per hash;
+# count configurable through max_chunk_hashes, default 32768)
+emit "turn_end chunk_hashes with 32769 entries (rejected by count limit)" "false" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-overflow",kv_transfer_params:{chunk_hashes:[range(32769)|"h"+tostring]}}')"
+emit "turn_end chunk_hashes with exactly 32768 entries (allowed at boundary)" "true" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-count-limit",kv_transfer_params:{chunk_hashes:[range(32768)|"h"+tostring]}}')"
 emit "turn_end chunk_hash of 101 bytes (rejected by length limit)" "false" \
     "$(jq -ncM '{type:"turn_end",session_id:"edge-len-overflow",kv_transfer_params:{chunk_hashes:[("x"*101)]}}')"
 emit "turn_end chunk_hash of exactly 100 bytes (allowed at boundary)" "true" \
@@ -465,7 +466,7 @@ curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
     -d '{"type":"session_close","session_id":"edge-clear"}' > /dev/null
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
-    -d '{"type":"session_close","session_id":"edge-count-4096"}' > /dev/null
+    -d '{"type":"session_close","session_id":"edge-count-limit"}' > /dev/null
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
     -d '{"type":"session_close","session_id":"edge-len-100"}' > /dev/null
 
@@ -682,6 +683,36 @@ final=$(curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" 
     -d '{"type":"health"}')
 echo "$final" | jq -c '.' | sed 's/^/        /'
 assert_field "final sessions_count=0" "$final" '.data.sessions_count' '0'
+
+# ─────────────────────────────────────────────────────────────
+# L1.11 configurable chunk count limit (max_chunk_hashes)
+# ─────────────────────────────────────────────────────────────
+echo ""
+echo "=== L1.11 configurable chunk count limit ==="
+cat "$TEST_DIR/config.toml" > "$TEST_DIR/config-low.toml"
+echo 'max_chunk_hashes = 8' >> "$TEST_DIR/config-low.toml"
+kill "$DAEMON_PID" 2>/dev/null || true
+wait "$DAEMON_PID" 2>/dev/null || true
+sleep 0.5
+RAM_A_KV_CONFIG="$TEST_DIR/config-low.toml" "$DAEMON_BIN" > "$TEST_DIR/daemon-low-limit.log" 2>&1 &
+DAEMON_PID=$!
+sleep 1
+emit "turn_end chunk_hashes with 9 entries (rejected: max_chunk_hashes=8)" "false" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-low-overflow",kv_transfer_params:{chunk_hashes:[range(9)|"h"+tostring]}}')"
+emit "turn_end chunk_hashes with exactly 8 entries (allowed: max_chunk_hashes=8)" "true" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-low-limit",kv_transfer_params:{chunk_hashes:[range(8)|"h"+tostring]}}')"
+emit "turn_end chunk_hash of 101 bytes (length limit still hard-coded)" "false" \
+    "$(jq -ncM '{type:"turn_end",session_id:"edge-low-len",kv_transfer_params:{chunk_hashes:[("x"*101)]}}')"
+curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
+    -d '{"type":"session_close","session_id":"edge-low-limit"}' > /dev/null
+
+# Restore the original config for any later run.
+kill "$DAEMON_PID" 2>/dev/null || true
+wait "$DAEMON_PID" 2>/dev/null || true
+sleep 0.5
+RAM_A_KV_CONFIG="$TEST_DIR/config.toml" "$DAEMON_BIN" > "$TEST_DIR/daemon-restored.log" 2>&1 &
+DAEMON_PID=$!
+sleep 1
 
 # ─────────────────────────────────────────────────────────────
 # summary

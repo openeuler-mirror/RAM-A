@@ -42,6 +42,7 @@ use crate::handlers::session_map::SessionMapHandler;
 use crate::handlers::session_suspend::SessionSuspendHandler;
 use crate::handlers::snapshot_restore::SnapshotRestoreHandler;
 use crate::handlers::turn_end::TurnEndHandler;
+use crate::handlers::turn_end::MAX_CHUNK_HASH_LEN;
 use crate::handlers::turn_start::TurnStartHandler;
 
 use api::AppState;
@@ -126,6 +127,11 @@ async fn main() {
             std::process::exit(1);
         }
     };
+
+    if let Err(e) = config.validate() {
+        tracing::error!(error = %e, "refusing to start: invalid config");
+        std::process::exit(1);
+    }
 
     // Refuse to start when the daemon would expose an unauthenticated /event
     // endpoint to non-loopback callers.
@@ -231,6 +237,7 @@ async fn main() {
         session_store: session_store.clone(),
         actrail_sink,
         turn_start_prefetch_async: config.turn_start_prefetch_async,
+        max_chunk_hashes: config.max_chunk_hashes,
     });
 
     let app_state = Arc::new(AppState {
@@ -244,11 +251,23 @@ async fn main() {
     });
 
     // Single route: everything flows through POST /event and the registry dispatches by "type".
+    // axum's default body limit (2MiB) would reject a legal turn_end before the
+    // chunk_hashes count check ever runs, so scale it with `max_chunk_hashes`
+    // (worst case: every hash at the 100-byte limit) plus 2MiB headroom for
+    // debug_context / actrail_capture.
+    const MIB: usize = 1024 * 1024;
+    let body_limit = config
+        .max_chunk_hashes
+        .saturating_mul(MAX_CHUNK_HASH_LEN + 8)
+        .saturating_add(2 * MIB)
+        .max(2 * MIB);
+
     let app = Router::new()
         .route("/event", post(api::handle_event))
         .route("/actrail/analyze", post(actrail_api::handle_analyze))
         .route("/actrail/report", post(actrail_api::handle_report))
         .with_state(app_state.clone())
+        .layer(axum::extract::DefaultBodyLimit::max(body_limit))
         .layer(middleware::from_fn_with_state(app_state, require_auth));
 
     tracing::info!(addr = %config.listen_addr, noop = config.noop_backend, "ram-a-kv daemon starting");

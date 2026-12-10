@@ -60,7 +60,9 @@ class RamAKvMiddleware(AgentMiddleware):
         self.client = client
         self._owns_async_client = async_client is None
         self.async_client = async_client or AsyncRamAClient(
-            client.daemon_url, timeout=client.timeout, auth_token=client.auth_token, retries=client.retries)
+            client.daemon_url, timeout=client.timeout, auth_token=client.auth_token,
+            retries=client.retries, max_chunk_hashes=client.max_chunk_hashes)
+        self.max_chunk_hashes = client.max_chunk_hashes
         self.identity = identity or IdentityContext()
         self.response_max_bytes = response_max_bytes
         self.capture_debug = capture_debug
@@ -152,7 +154,7 @@ class RamAKvMiddleware(AgentMiddleware):
         hashes = None
         try:
             hashes = self.cache_identity_provider(ctx, response)
-            if hashes is not None and not _valid_hashes(hashes):
+            if hashes is not None and not _valid_hashes(hashes, self.max_chunk_hashes):
                 raise ValueError("invalid KV identifiers")
         except Exception:
             hashes = None
@@ -379,5 +381,6 @@ class AsyncRamAKvMiddleware(RamAKvMiddleware):
     """Convenience entry point when the application owns only an async client."""
     def __init__(self, client: AsyncRamAClient, **kwargs):
         super().__init__(RamAClient(client.daemon_url, timeout=client.timeout,
-                                   auth_token=client.auth_token, retries=client.retries),
+                                   auth_token=client.auth_token, retries=client.retries,
+                                   max_chunk_hashes=client.max_chunk_hashes),
                          async_client=client, **kwargs)

@@ -47,7 +47,7 @@ pub struct KvCacheConfig {
     // and refcount==0 chunks are evicted from the backend). Pinned (suspended)
     // sessions are never chosen. 0 disables the cap.
     // Default: 2000 (~120MB at the typical 200-hash session size; tune down
-    // toward ~1250 when sessions routinely approach the 4096-chunk API limit).
+    // when sessions routinely approach the daemon's `max_chunk_hashes` limit).
     #[serde(default = "default_max_sessions")]
     pub max_sessions: usize,
 }
