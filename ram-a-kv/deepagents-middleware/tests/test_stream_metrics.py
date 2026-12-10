@@ -104,6 +104,33 @@ class StreamMetricsTests(unittest.TestCase):
         require(stream_usage_from_response(ModelResponse(result=[message])) is None,
                 "usage extraction must be None when the stream reported no usage")
 
+    def test_stream_preserves_kv_params_from_message_chunk(self):
+        from langchain.agents.middleware.types import ModelResponse
+        from langchain_openai import ChatOpenAI
+
+        from ram_a_middleware.deepagents.model import cache_hashes_from_response
+
+        class ProviderMessageChunk(AIMessageChunk):
+            kv_transfer_params: dict
+
+        chunks = [
+            ChatGenerationChunk(message=AIMessageChunk(content="Hi")),
+            ChatGenerationChunk(
+                message=ProviderMessageChunk(
+                    content="", kv_transfer_params={"hash_keys": ["aa", "bb"]}
+                ),
+                generation_info={"finish_reason": "stop"},
+            ),
+            chunk_with_usage(""),
+        ]
+        with patch.object(ChatOpenAI, "_stream", return_value=iter(chunks)):
+            message = make_model().invoke([HumanMessage(content="hello")])
+
+        self.assertEqual(
+            cache_hashes_from_response(None, ModelResponse(result=[message])),
+            ["aa", "bb"],
+        )
+
     def test_async_stream_matches_sync(self):
         import asyncio
 
