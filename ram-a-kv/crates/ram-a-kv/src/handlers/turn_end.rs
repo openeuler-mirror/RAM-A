@@ -190,7 +190,7 @@ mod tests {
     use crate::handlers::turn_start::TurnStartHandler;
     use crate::session_store::MemorySessionStore;
     use async_trait::async_trait;
-    use manager_core::{BackendQueryResult, BackendResult, KvCacheBackend, KvCacheConfig, KvCacheManager};
+    use manager_core::{BackendQueryResult, BackendResult, KvCacheBackend, KvCacheConfig, KvCacheManager, PrefetchRoute};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -208,6 +208,7 @@ mod tests {
             hashes: Vec<String>,
             _lookup_id: String,
             _session_id: String,
+            _route: Option<PrefetchRoute>,
         ) -> BackendResult {
             self.prefetches.lock().unwrap().push(hashes);
             BackendResult {

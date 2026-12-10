@@ -12,6 +12,7 @@
 
 use async_trait::async_trait;
 use manager_core::manager::OperationOutcome;
+use manager_core::backend::PrefetchRoute;
 use serde_json::{json, Value};
 
 use crate::event_registry::{AppContext, EventHandler, EventResult, EventSpec};
@@ -32,6 +33,8 @@ impl EventHandler for TurnStartHandler {
                 "model_request_id".into(),
                 "model".into(),
                 "event_id".into(),
+                "messages".into(),
+                "tools".into(),
             ],
         }
     }
@@ -41,14 +44,37 @@ impl EventHandler for TurnStartHandler {
         if session_id.is_empty() {
             return EventResult::Err("session_id must not be empty".into());
         }
+        // Prompt snapshot for token-based routing policies (vllm-router
+        // cache_aware). Absent for SDKs that only do session-keyed routing.
+        let route = {
+            let model = payload["model"].as_str().map(str::to_string);
+            let messages = match payload.get("messages") {
+                Some(v) if v.is_array() => Some(v.clone()),
+                _ => None,
+            };
+            let tools = match payload.get("tools") {
+                Some(v) if v.is_array() => Some(v.clone()),
+                _ => None,
+            };
+            if model.is_none() && messages.is_none() && tools.is_none() {
+                None
+            } else {
+                Some(PrefetchRoute {
+                    model,
+                    messages,
+                    tools,
+                })
+            }
+        };
         if ctx.turn_start_prefetch_async {
             // Fire-and-forget: acknowledge immediately so the router fan-out runs
             // concurrently with the caller's next work (the model call) instead of
             // blocking it. The prefetch result is only logged, not returned.
             let manager = ctx.manager.clone();
             let sid = session_id.clone();
+            let route = route.clone();
             tokio::spawn(async move {
-                match manager.on_turn_start(&sid).await {
+                match manager.on_turn_start(&sid, route).await {
                     Ok(o) => tracing::info!(
                         session_id = %sid,
                         prefetch_count = o.prefetch_count,
@@ -69,7 +95,7 @@ impl EventHandler for TurnStartHandler {
                 "async": true,
             }));
         }
-        let outcome: OperationOutcome = match ctx.manager.on_turn_start(&session_id).await {
+        let outcome: OperationOutcome = match ctx.manager.on_turn_start(&session_id, route).await {
             Ok(o) => o,
             Err(e) => return EventResult::Err(e.to_string()),
         };

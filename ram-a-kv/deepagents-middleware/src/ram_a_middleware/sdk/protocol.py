@@ -237,8 +237,22 @@ class RamAProtocolClient(_Protocol):
         except Exception as exc:
             return self._failure(kind, body, exc)
 
-    def begin_model_call(self, ctx: CallContext) -> EventResult:
-        return self._post("turn_start", self._fields("turn_start", ctx))
+    def begin_model_call(
+        self,
+        ctx: CallContext,
+        *,
+        messages: list | None = None,
+        tools: list | None = None,
+    ) -> EventResult:
+        fields = self._fields("turn_start", ctx)
+        if isinstance(fields, dict):
+            # Prompt snapshot for token-based prefetch routing (vllm-router
+            # cache_aware); omitted when the caller has nothing to send.
+            if messages is not None:
+                fields["messages"] = messages
+            if tools is not None:
+                fields["tools"] = tools
+        return self._post("turn_start", fields)
 
     def end_model_call(self, ctx: CallContext, result: CallResult,
                        actrail_capture: Mapping | None = None) -> EventResult:
@@ -288,8 +302,20 @@ class AsyncRamAProtocolClient(_Protocol):
         except Exception as exc:
             return self._failure(kind, body, exc)
 
-    async def begin_model_call(self, ctx: CallContext) -> EventResult:
-        return await self._post("turn_start", self._fields("turn_start", ctx))
+    async def begin_model_call(
+        self,
+        ctx: CallContext,
+        *,
+        messages: list | None = None,
+        tools: list | None = None,
+    ) -> EventResult:
+        fields = self._fields("turn_start", ctx)
+        if isinstance(fields, dict):
+            if messages is not None:
+                fields["messages"] = messages
+            if tools is not None:
+                fields["tools"] = tools
+        return await self._post("turn_start", fields)
 
     async def end_model_call(self, ctx: CallContext, result: CallResult,
                              actrail_capture: Mapping | None = None) -> EventResult:

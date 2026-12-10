@@ -25,7 +25,7 @@
 // global refcount dropped to 0; UCM reclaims DDR on its own pressure).
 
 use async_trait::async_trait;
-use manager_core::backend::{BackendQueryResult, BackendResult, KvCacheBackend};
+use manager_core::backend::{BackendQueryResult, BackendResult, KvCacheBackend, PrefetchRoute};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -59,7 +59,13 @@ impl UCMBackend {
 
 #[async_trait]
 impl KvCacheBackend for UCMBackend {
-    async fn prefetch(&self, hashes: Vec<String>, lookup_id: String, session_id: String) -> BackendResult {
+    async fn prefetch(
+        &self,
+        hashes: Vec<String>,
+        lookup_id: String,
+        session_id: String,
+        route: Option<PrefetchRoute>,
+    ) -> BackendResult {
         // The router rejects an empty block_ids array (400); skip the round-trip.
         if hashes.is_empty() {
             return BackendResult {
@@ -67,7 +73,21 @@ impl KvCacheBackend for UCMBackend {
                 responded: true,
             };
         }
-        let payload = serde_json::json!({ "block_ids": hashes });
+        // `cache_aware` routing tokenizes this body with the same chat template
+        // as inference, so messages/tools must travel with the block ids;
+        // `x-session-id` alone is ignored by that policy.
+        let mut payload = serde_json::json!({ "block_ids": hashes });
+        if let Some(route) = route {
+            if let Some(model) = route.model {
+                payload["model"] = serde_json::Value::String(model);
+            }
+            if let Some(messages) = route.messages {
+                payload["messages"] = messages;
+            }
+            if let Some(tools) = route.tools {
+                payload["tools"] = tools;
+            }
+        }
         let count = hashes.len();
         match self
             .client
@@ -217,6 +237,7 @@ mod tests {
                 vec!["aa".repeat(16), "bb".repeat(16)],
                 "turn_prefetch_sess-1".to_string(),
                 "sess-1".to_string(),
+                None,
             )
             .await;
 
@@ -239,13 +260,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prefetch_forwards_prompt_route_for_cache_aware() {
+        let (base, state) =
+            spawn_mock((StatusCode::OK, serde_json::json!({"ok": true, "count": 1}))).await;
+        let backend = UCMBackend::new(base);
+
+        let route = PrefetchRoute {
+            model: Some("deepseek".to_string()),
+            messages: Some(serde_json::json!([{"role": "user", "content": "hi"}])),
+            tools: Some(serde_json::json!([])),
+        };
+        let result = backend
+            .prefetch(
+                vec!["ee".repeat(16)],
+                "turn_prefetch_sess-2".to_string(),
+                "sess-2".to_string(),
+                Some(route),
+            )
+            .await;
+
+        assert!(result.responded);
+        let cap = state.captured.lock().unwrap();
+        assert_eq!(
+            cap.body,
+            Some(serde_json::json!({
+                "block_ids": ["ee".repeat(16)],
+                "model": "deepseek",
+                "messages": [{"role": "user", "content": "hi"}],
+                "tools": [],
+            }))
+        );
+    }
+
+    #[tokio::test]
     async fn prefetch_empty_hashes_skips_round_trip() {
         let (base, state) =
             spawn_mock((StatusCode::OK, serde_json::json!({"ok": true, "count": 0}))).await;
         let backend = UCMBackend::new(base);
 
         let result = backend
-            .prefetch(vec![], "turn_prefetch_s".to_string(), "s".to_string())
+            .prefetch(vec![], "turn_prefetch_s".to_string(), "s".to_string(), None)
             .await;
 
         assert!(result.responded);
@@ -268,6 +322,7 @@ mod tests {
                 vec!["cc".repeat(16)],
                 "turn_prefetch_s".to_string(),
                 "s".to_string(),
+                None,
             )
             .await;
 
@@ -285,6 +340,7 @@ mod tests {
                 vec!["dd".repeat(16)],
                 "turn_prefetch_s".to_string(),
                 "s".to_string(),
+                None,
             )
             .await;
 

@@ -17,7 +17,7 @@
 use async_trait::async_trait;
 use std::collections::HashMap;
 
-use super::{BackendQueryResult, BackendResult, KvCacheBackend};
+use super::{BackendQueryResult, BackendResult, KvCacheBackend, PrefetchRoute};
 
 pub struct NoopBackend;
 
@@ -29,6 +29,7 @@ impl KvCacheBackend for NoopBackend {
         _hashes: Vec<String>,
         _lookup_id: String,
         _session_id: String,
+        _route: Option<PrefetchRoute>,
     ) -> BackendResult {
         BackendResult {
             status: 204,

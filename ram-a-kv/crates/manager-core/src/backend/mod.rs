@@ -31,6 +31,18 @@ pub struct BackendQueryResult {
     pub locations: HashMap<String, Vec<String>>,
 }
 
+// Optional routing hint for backends that pick a replica by prompt content
+// instead of by session id (vllm-router `cache_aware` routes on the tokenized
+// prompt prefix and ignores `x-session-id`). `messages`/`tools` are forwarded
+// verbatim so the router can render them with the same chat template as the
+// inference request; `model` selects the router's per-model cache tree.
+#[derive(Clone, Default)]
+pub struct PrefetchRoute {
+    pub model: Option<String>,
+    pub messages: Option<serde_json::Value>,
+    pub tools: Option<serde_json::Value>,
+}
+
 // KV cache backend: implementations must provide prefetch, evict, and query.
 #[async_trait]
 pub trait KvCacheBackend: Send + Sync {
@@ -38,7 +50,14 @@ pub trait KvCacheBackend: Send + Sync {
     // `lookup_id` identifies this request (e.g. "turn_prefetch_<session>").
     // `session_id` is the owning session, required by backends that route prefetch
     // traffic by session (UCM uses it as the `x-session-id` routing key).
-    async fn prefetch(&self, hashes: Vec<String>, lookup_id: String, session_id: String) -> BackendResult;
+    // `route` carries the prompt snapshot used by token-based routing policies.
+    async fn prefetch(
+        &self,
+        hashes: Vec<String>,
+        lookup_id: String,
+        session_id: String,
+        route: Option<PrefetchRoute>,
+    ) -> BackendResult;
     // Evict: release the given chunk hashes from the accelerator.
     async fn evict(&self, hashes: Vec<String>) -> BackendResult;
     // Query: look up the storage locations of the given chunk hashes.

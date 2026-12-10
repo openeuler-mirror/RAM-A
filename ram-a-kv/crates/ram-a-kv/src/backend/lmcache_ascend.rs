@@ -14,7 +14,7 @@
 // Huawei Ascend NPU KV-cache management service.
 
 use async_trait::async_trait;
-use manager_core::backend::{BackendQueryResult, BackendResult, KvCacheBackend};
+use manager_core::backend::{BackendQueryResult, BackendResult, KvCacheBackend, PrefetchRoute};
 use serde::Serialize;
 use serde_json::ser::{Formatter, Serializer};
 use std::collections::HashMap;
@@ -95,7 +95,13 @@ impl LMCacheAscendBackend {
 
 #[async_trait]
 impl KvCacheBackend for LMCacheAscendBackend {
-    async fn prefetch(&self, hashes: Vec<String>, lookup_id: String, _session_id: String) -> BackendResult {
+    async fn prefetch(
+        &self,
+        hashes: Vec<String>,
+        lookup_id: String,
+        _session_id: String,
+        _route: Option<PrefetchRoute>,
+    ) -> BackendResult {
         let payload = serde_json::json!({
             "chunk_hashes": hashes,
             "lookup_id": lookup_id,

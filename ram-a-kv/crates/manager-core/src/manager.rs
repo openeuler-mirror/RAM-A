@@ -22,7 +22,7 @@ use std::time::Instant;
 use tokio::sync::Mutex;
 
 use crate::backend::noop::NoopBackend;
-use crate::backend::{BackendResult, KvCacheBackend};
+use crate::backend::{BackendResult, KvCacheBackend, PrefetchRoute};
 use crate::config::KvCacheConfig;
 use crate::debug::{write_debug_file, DebugContext};
 use crate::error::{KvCacheError, ManagerResult};
@@ -141,7 +141,11 @@ impl KvCacheManager {
     //
     // The session lock is released before the backend call so a slow backend cannot
     // block other sessions.
-    pub async fn on_turn_start(&self, session_id: &str) -> ManagerResult<OperationOutcome> {
+    pub async fn on_turn_start(
+        &self,
+        session_id: &str,
+        route: Option<PrefetchRoute>,
+    ) -> ManagerResult<OperationOutcome> {
         let mut outcome = OperationOutcome::default();
         if !self.config.turn_start_prefetch {
             return Ok(outcome);
@@ -166,6 +170,7 @@ impl KvCacheManager {
                 hashes,
                 format!("turn_prefetch_{}", session_id),
                 session_id.to_string(),
+                route,
             )
             .await;
         if !backend_ok(&result) {
@@ -374,6 +379,7 @@ impl KvCacheManager {
                     hashes,
                     format!("snapshot_prefetch_{}", session_id),
                     session_id.to_string(),
+                    None,
                 )
                 .await;
             if !backend_ok(&result) {
@@ -1220,7 +1226,7 @@ mod tests {
         mgr.on_turn_end("s1", Some(vec!["A".into()]), None).await.unwrap();
         mgr.on_turn_end("s2", Some(vec!["B".into()]), None).await.unwrap();
         // Touch s1 via turn_start so s1's last_accessed becomes newer than s2's.
-        mgr.on_turn_start("s1").await.unwrap();
+        mgr.on_turn_start("s1", None).await.unwrap();
         // s3 pushes over the cap; s2 (now the oldest) must be evicted, not s1.
         mgr.on_turn_end("s3", Some(vec!["C".into()]), None).await.unwrap();
         assert_eq!(sessions_count(&mgr).await, 2);

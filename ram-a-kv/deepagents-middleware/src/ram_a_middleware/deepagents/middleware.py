@@ -336,13 +336,42 @@ class RamAKvMiddleware(AgentMiddleware):
         traffic_log.note("model_response", session_id=session,
                          model_request_id=ctx.model_request_id, messages=summaries)
 
+    @staticmethod
+    def _prefetch_route(request: ModelRequest) -> tuple[list | None, list | None]:
+        """OpenAI-shaped prompt snapshot for token-based router policies.
+
+        ``vllm-router --policy cache_aware`` picks the replica by tokenized
+        prompt prefix and ignores ``x-session-id``; forwarding the same
+        messages (plus system message and tools) lets it render the prefetch
+        request with the same chat template as the following model call.
+        """
+        try:
+            from langchain_core.messages import convert_to_openai_messages
+            from langchain_core.utils.function_calling import convert_to_openai_tool
+
+            messages = []
+            if getattr(request, "system_message", None) is not None:
+                messages.append(request.system_message)
+            messages.extend(request.messages)
+            route_messages = convert_to_openai_messages(messages)
+            tools = [
+                tool if isinstance(tool, dict) else convert_to_openai_tool(tool)
+                for tool in (getattr(request, "tools", None) or [])
+            ]
+            return route_messages, (tools or None)
+        except Exception:
+            # Routing hint is best-effort: fall back to session/id based routing.
+            return None, None
+
     def wrap_model_call(self, request: ModelRequest, handler: Callable) -> ModelResponse:
         session = self._session_id(request)
         if session is None:
             return handler(request)
         ctx = self._context(request, session)
         self._log_model_request(session, ctx, request)
-        self._observe(self.client.begin_model_call(ctx), session, ctx.model_request_id)
+        route_messages, route_tools = self._prefetch_route(request)
+        self._observe(self.client.begin_model_call(
+            ctx, messages=route_messages, tools=route_tools), session, ctx.model_request_id)
         started = time.perf_counter()
         response = handler(preserve_kv_response(request))
         self._log_model_response(session, ctx, response)
@@ -362,7 +391,9 @@ class RamAKvMiddleware(AgentMiddleware):
             return await handler(request)
         ctx = self._context(request, session)
         self._log_model_request(session, ctx, request)
-        self._observe(await self.async_client.begin_model_call(ctx), session, ctx.model_request_id)
+        route_messages, route_tools = self._prefetch_route(request)
+        self._observe(await self.async_client.begin_model_call(
+            ctx, messages=route_messages, tools=route_tools), session, ctx.model_request_id)
         started = time.perf_counter()
         response = await handler(preserve_kv_response(request))
         self._log_model_response(session, ctx, response)
