@@ -23,7 +23,7 @@ flowchart TD
     A -- "model request" --> R["vLLM-router :9003"]
     D -- "POST /kv/prefetch<br/>（异步派发，与模型调用重叠）" --> R
     R --> E["vLLM-Ascend engine :8000<br/>8× TP worker（预取口 6997–7004）"]
-    E -. "kv_transfer_params.ucm_block_ids" .-> A
+    E -. "kv_transfer_params.hash_keys" .-> A
 
     subgraph UCM["UCM：统一分层缓存"]
         N[("near tier：FA/DDR<br/>快、小（≈16 GiB）")]
@@ -34,7 +34,7 @@ flowchart TD
     E --- UCM
 ```
 
-- **模型调用**经 vLLM-router(:9003)转发至 vLLM-Ascend 引擎(:8000);该引擎启用了 UCM,故请求的 KV 由 UCM 分层缓存管理,响应因此携带 `kv_transfer_params.ucm_block_ids`。
+- **模型调用**经 vLLM-router(:9003)转发至 vLLM-Ascend 引擎(:8000);该引擎启用了 UCM,故请求的 KV 由 UCM 分层缓存管理,响应因此携带 `kv_transfer_params.hash_keys`（旧版本引擎字段名为 `ucm_block_ids`，中间件已按新名读取）。
 - **middleware** 在模型调用前后,把 `turn_start` / `turn_end`(携带 `chunk_hashes`)上报 daemon。
 - **daemon**(`ucm_backend`)在 `turn_start` 时判定是否预取该会话的块,并经同一 vLLM-router 扇出到 8 个 TP worker。
 
@@ -215,7 +215,7 @@ STREAMING=1 SWEEP=131072 REPS=3 MIN_SIZE=131072 HUMAN_TOKEN_LIMIT=1000000 ./run_
 | ---------------------------- | --------------------------------------------- | -------------------------------------------- |
 | 两档几乎一致                       | 未冷启动(近端仍热)                                    | 确认 `FLUSH=1` 且 `FLUSH_ENTRIES × 单条大小 > 近端容量` |
 | 同一尺寸两次结论不同                   | 引擎分钟级漂移(±10–15%)                              | 提高 `REPS`;跨运行合并(`APPEND=1`);取中位              |
-| warm 的 `chunk_hashes` 很少或为 0 | prompt 被框架转存(超 200k 字符),或引擎未回 `ucm_block_ids` | 缩小 prompt;检查引擎 `kv_transfer_params`          |
+| warm 的 `chunk_hashes` 很少或为 0 | prompt 被框架转存(超 200k 字符),或引擎未回 `hash_keys` | 缩小 prompt;检查引擎 `kv_transfer_params`          |
 | `prefetch` 方差很大              | 引擎 / worker 抖动或扇出偶发排队                         | 增大 `REPS`,观察中位与标准差                           |
 | `port 7098 already in use`   | 存在残留 daemon                                   | 更换 `RAM_A_PORT`,或先停占用进程(脚本不会误用)              |
 | 收益偏小                         | 上下文太小(小 KV 的改进空间小于噪声)                         | 增大 `SWEEP`;主结果从 ≥32k 起                       |

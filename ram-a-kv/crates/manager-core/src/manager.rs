@@ -971,7 +971,7 @@ mod tests {
     async fn turn_end_without_kv_params_is_a_noop_for_the_session_map() {
         // A request that carries no kv_transfer_params (None) must NOT clear the
         // session map: this is what protects the deepagents path, whose middleware
-        // omits the field when a response yields no ucm_block_ids.
+        // omits the field when a response yields no hash_keys.
         let mgr = KvCacheManager::new_noop(test_config());
         mgr.on_turn_end("s1", Some(vec!["A".into(), "B".into()]), None)
             .await

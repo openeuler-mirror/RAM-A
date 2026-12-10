@@ -155,9 +155,9 @@ def check_evidence(output, events, exchanges, stored):
         require(start['model_request_id'] == end['model_request_id'] == request['request_id'], records)
         require(request['messages'][-1] == {'role': 'user', 'content': f'message {index + 1}'}, request)
         transfer = response['kv_transfer_params']
-        require(set(transfer) == {'ucm_block_ids', 'prefech_rank'}, transfer)
+        require(set(transfer) == {'hash_keys', 'prefech_rank'}, transfer)
         require(type(transfer['prefech_rank']) is int and transfer['prefech_rank'] == 3, transfer)
-        hashes = transfer['ucm_block_ids']
+        hashes = transfer['hash_keys']
         require(isinstance(hashes, list) and len(hashes) == 28, transfer)
         require(all(isinstance(value, str) and re.fullmatch(r'[0-9a-fA-F]{32}', value)
                     for value in hashes), transfer)
@@ -175,14 +175,14 @@ def check_evidence(output, events, exchanges, stored):
     require(records[1]['model_request_id'] != records[4]['model_request_id'], records)
     require(records[1]['result']['prefetch_sent'] is False and records[1]['result']['prefetch_count'] == 0, records[1])
     require(records[4]['result']['prefetch_sent'] is True and records[4]['result']['prefetch_count'] == 28, records[4])
-    first_ids = exchanges[0]['response']['kv_transfer_params']['ucm_block_ids']
-    second_ids = exchanges[1]['response']['kv_transfer_params']['ucm_block_ids']
+    first_ids = exchanges[0]['response']['kv_transfer_params']['hash_keys']
+    second_ids = exchanges[1]['response']['kv_transfer_params']['hash_keys']
     require(len(set(first_ids) & set(second_ids)) == 27, (first_ids, second_ids))
     require(records[5]['result']['evicted_count'] == 1, records[5])
     require(stored['chunk_hashes'] == second_ids, stored)
     (output / 'evidence.json').write_text(json.dumps(records, indent=2) + '\n')
     print('[PASS] Agent sent 2 HTTP requests to mock vLLM and received both replies')
-    print('[PASS] Each response preserves 28 unique 32-hex ucm_block_ids and prefech_rank=3')
+    print('[PASS] Each response preserves 28 unique 32-hex hash_keys and prefech_rank=3')
     print('[PASS] RAM-A log: agent/start accepted twice; turn and request IDs match')
     print('[PASS] RAM-A log: turn_end received response hashes and updated the session map')
     print('[PASS] RAM-A log: first prefetch=0; second prefetch_sent=true, prefetch_count=28')
@@ -220,7 +220,7 @@ def check_regressions():
                            model_settings={'extra_body': {'request_id': 'existing-call-id'},
                                            'extra_headers': {'Authorization': 'dummy-header'}})
     response = ModelResponse(result=[AIMessage(content='reply', response_metadata={
-        'kv_transfer_params': {'ucm_block_ids': ['a', 'b']}, 'oversized': 'x' * 100000})])
+        'kv_transfer_params': {'hash_keys': ['a', 'b']}, 'oversized': 'x' * 100000})])
     seen = []
     def handler(received):
         seen.append(received)
@@ -241,14 +241,15 @@ def check_regressions():
     require(not events, 'anonymous invocation must not persist cache mappings')
     for values in (None, [], 'wrong', [''], ['x' * 101], ['x'] * 32769, ['\ud800']):
         invalid = ModelResponse(result=[AIMessage(content='reply', response_metadata={
-            'kv_transfer_params': {'ucm_block_ids': values}})])
+            'kv_transfer_params': {'hash_keys': values}})])
         events.clear()
         require(middleware.wrap_model_call(request, lambda r: invalid) is invalid, 'invalid KV interrupted model')
-        # Contract: turn_end is still sent with chunk_hashes: null (see
-        # sdk/protocol.py turn_end null path), so the expected sequence is
-        # ['turn_start', 'turn_end'], not ['turn_start'].
+        # Contract: invalid or missing KV identifiers keep turn_end in the
+        # sequence (['turn_start', 'turn_end']) but the request omits
+        # kv_transfer_params entirely -- sdk/protocol.py omits the field rather
+        # than sending null, so the daemon leaves the session map untouched.
         require([e['type'] for e in events] == ['turn_start', 'turn_end'], events)
-        require(events[-1]['kv_transfer_params']['chunk_hashes'] is None, events[-1])
+        require('kv_transfer_params' not in events[-1], events[-1])
     # The chunk count limit follows the client's max_chunk_hashes.
     limited = RamAKvMiddleware(RamAClient('http://ram-a.test', transport=transport, max_chunk_hashes=4),
                                cache_identity_provider=lambda _ctx, _resp: ['x'] * 5)
@@ -307,7 +308,7 @@ def check_regressions():
         """Return text unchanged."""
         return text
     def reply(content, **kwargs):
-        return AIMessage(content=content, response_metadata={'kv_transfer_params': {'ucm_block_ids': ['a']}}, **kwargs)
+        return AIMessage(content=content, response_metadata={'kv_transfer_params': {'hash_keys': ['a']}}, **kwargs)
     events.clear()
     sync_transport = httpx.MockTransport(lambda r: (events.append(json.loads(r.content)) or httpx.Response(200, json={'ok': True})))
     with RamAClient('http://ram-a.test', transport=sync_transport) as graph_client:

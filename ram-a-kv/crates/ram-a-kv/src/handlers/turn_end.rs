@@ -39,7 +39,7 @@ pub struct TurnEndHandler;
 //
 // Semantics: an absent `kv_transfer_params` (or a response that carried no
 // cache identifiers) is a no-op for the session map, while an explicit `[]`
-// clears the session. This keeps a single turn that yields no `ucm_block_ids`
+// clears the session. This keeps a single turn that yields no `hash_keys`
 // from silently wiping a session's prefetch map.
 #[derive(Deserialize)]
 struct KvTransferParamsPayload {
@@ -52,7 +52,7 @@ struct KvTransferParamsPayload {
 struct TurnEndPayload {
     session_id: String,
     // Optional: absent when the caller has no KV transfer data (e.g. a response
-    // with no ucm_block_ids, or a direct model connection). Absent is a no-op
+    // with no hash_keys, or a direct model connection). Absent is a no-op
     // for the session map; only an explicit `{"chunk_hashes": []}` clears it.
     #[serde(default)]
     kv_transfer_params: Option<KvTransferParamsPayload>,
@@ -259,7 +259,7 @@ mod tests {
 
     // End-to-end over the real handlers: a session maps ["a","b"], then a middle
     // turn_end arrives *without* `kv_transfer_params` (the deepagents middleware
-    // omits it when a response yields no ucm_block_ids). The map must survive and
+    // omits it when a response yields no hash_keys). The map must survive and
     // the very next turn_start must still prefetch, then an explicit [] clears it.
     #[tokio::test]
     async fn middle_turn_without_kv_params_keeps_map_and_next_prefetch_works() {
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(r["prefetch_sent"].as_bool(), Some(true));
         assert_eq!(r["prefetch_count"].as_u64(), Some(2));
 
-        // Turn 2 end: no kv_transfer_params at all (middle request, no ucm_block_ids).
+        // Turn 2 end: no kv_transfer_params at all (middle request, no hash_keys).
         let r = ok(end.handle(&json!({ "session_id": sid }), &ctx).await);
         assert_eq!(r["map_updated"].as_bool(), Some(false));
         assert_eq!(r["chunk_count"].as_u64(), Some(0));

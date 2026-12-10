@@ -146,7 +146,7 @@ bash tests/real_llm/run_verify_real.sh
 | 3 | `deepagents` / `model_request` | 本地旁路记录(**不发给 daemon**):即将发给模型服务的请求摘要,含完整 messages。`model_request_id=null` 表示本次模型请求未携带 request_id,后续 turn_start/turn_end 中同样为 null |
 | 4 | `request` / `turn_start` | 模型 handler 执行前向 daemon 上报 turn_start。daemon 侧若开启 `turn_start_prefetch`,会在收到该事件时预取 KV 缓存。与第 3 条同一时机,一条发给 daemon、一条本地留档 |
 | 5 | `response` / `turn_start` | daemon 对 turn_start 的 ACK |
-| 6 | `deepagents` / `model_response` | 模型返回后的本地旁路记录:响应消息摘要。`has_kv_transfer_params=true` 表示模型响应携带 KV 字段,可从中提取 `ucm_block_ids` 作为 chunk_hashes;若为 `false`,随后 turn_end 将发送 `chunk_hashes: null` |
+| 6 | `deepagents` / `model_response` | 模型返回后的本地旁路记录:响应消息摘要。`has_kv_transfer_params=true` 表示模型响应携带 KV 字段,可从中提取 `hash_keys` 作为 chunk_hashes;若为 `false`,随后 turn_end 将省略 `kv_transfer_params` |
 | 7 | `request` / `turn_end` | 模型调用结束后上报 turn_end:携带 `kv_transfer_params.chunk_hashes`(daemon 据此建立/更新该会话的缓存映射,对应通过标准第 4 条)与 `debug_context.timing.total_time_ms`(本次模型调用耗时) |
 | 8 | `response` / `turn_end` | daemon 对 turn_end 的 ACK。示例中 `status=degraded` 表示事件已接收但缓存后端(如 LMCache)降级,非链路故障;若 `ok=false` 则说明事件被拒(如 chunk_hashes 非法) |
 
