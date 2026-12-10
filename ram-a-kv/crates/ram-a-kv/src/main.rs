@@ -33,6 +33,7 @@ use crate::backend::ucm::UCMBackend;
 use crate::daemon_config::DaemonConfig;
 use crate::event_registry::AppContext;
 use crate::event_registry::EventRegistry;
+use crate::handlers::actrail_relay::MAX_CAPTURE_PAYLOAD_BYTES;
 use crate::handlers::agent_event::AgentEventHandler;
 use crate::handlers::health::HealthHandler;
 use crate::handlers::session_close::SessionCloseHandler;
@@ -252,15 +253,18 @@ async fn main() {
 
     // Single route: everything flows through POST /event and the registry dispatches by "type".
     // axum's default body limit (2MiB) would reject a legal turn_end before the
-    // chunk_hashes count check ever runs, so scale it with `max_chunk_hashes`
-    // (worst case: every hash at the 100-byte limit) plus 2MiB headroom for
-    // debug_context / actrail_capture.
+    // handler ever sees it, so the limit covers the two independently bounded
+    // payloads plus 2MiB headroom for debug_context:
+    //   - chunk_hashes at the count cap, each at the 100-byte length cap;
+    //   - actrail_capture.payload at its 8MiB cap.
     const MIB: usize = 1024 * 1024;
-    let body_limit = config
+    let chunk_bytes = config
         .max_chunk_hashes
-        .saturating_mul(MAX_CHUNK_HASH_LEN + 8)
-        .saturating_add(2 * MIB)
-        .max(2 * MIB);
+        .saturating_mul(MAX_CHUNK_HASH_LEN + 8);
+    let body_limit = chunk_bytes
+        .max(2 * MIB)
+        .saturating_add(MAX_CAPTURE_PAYLOAD_BYTES)
+        .saturating_add(2 * MIB);
 
     let app = Router::new()
         .route("/event", post(api::handle_event))

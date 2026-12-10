@@ -151,6 +151,30 @@ emit() {
     echo "$resp" | jq -c '.' 2>/dev/null | sed 's/^/        /'
 }
 
+# Same as emit, but reads the request body from a file (--data-binary) so large
+# payloads do not have to fit in the shell's argument list.
+# Usage: emit_file <name> <expected_ok> <body-file>
+emit_file() {
+    local name="$1"
+    local expected_ok="$2"
+    local file="$3"
+    local resp
+    resp=$(curl -s -X POST "$DAEMON_URL/event" \
+        -H "Content-Type: application/json" \
+        --data-binary @"$file")
+    local actual_ok
+    actual_ok=$(echo "$resp" | jq -r '.ok' 2>/dev/null || echo "INVALID_JSON")
+    if [ "$actual_ok" = "$expected_ok" ]; then
+        echo "  [PASS] $name"
+        PASS=$((PASS + 1))
+    else
+        echo "  [FAIL] $name"
+        echo "        expected ok=$expected_ok, got ok=$actual_ok"
+        echo "        response: $(echo "$resp" | head -c 300)"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 # Assert a JSON field value
 # Usage: assert_field <name> <json> <jq-path> <expected>
 assert_field() {
@@ -461,6 +485,19 @@ emit "turn_end chunk_hash of 101 bytes (rejected by length limit)" "false" \
     "$(jq -ncM '{type:"turn_end",session_id:"edge-len-overflow",kv_transfer_params:{chunk_hashes:[("x"*101)]}}')"
 emit "turn_end chunk_hash of exactly 100 bytes (allowed at boundary)" "true" \
     "$(jq -ncM '{type:"turn_end",session_id:"edge-len-100",kv_transfer_params:{chunk_hashes:[("x"*100)]}}')"
+# actrail_capture.payload is bounded at 8 MiB on its own. Such a request must
+# reach the handler instead of being rejected by the HTTP body limit (the old
+# 2 MiB default answered 413 and lost the whole turn_end).
+jq -ncM '{type:"turn_end",session_id:"edge-capture-8m",kv_transfer_params:{chunk_hashes:["a"]},actrail_capture:{endpoint_key:"chat",payload:{text:("x"*8380000)}}}' \
+    > "$TEST_DIR/capture-8m.json"
+emit_file "turn_end with ~8 MiB actrail_capture payload (accepted, not 413)" "true" \
+    "$TEST_DIR/capture-8m.json"
+# Slightly over the 8 MiB payload cap but still inside the HTTP body limit: the
+# capture is dropped, turn_end must still succeed.
+jq -ncM '{type:"turn_end",session_id:"edge-capture-9m",kv_transfer_params:{chunk_hashes:["a"]},actrail_capture:{endpoint_key:"chat",payload:{text:("x"*9400000)}}}' \
+    > "$TEST_DIR/capture-9m.json"
+emit_file "turn_end with ~9 MiB actrail_capture payload (turn_end still ok)" "true" \
+    "$TEST_DIR/capture-9m.json"
 emit "session_map nonexistent session" "false" \
     '{"type":"session_map","session_id":"nonexistent-xxx"}'
 # session_close is lenient on unknown sessions.
@@ -476,6 +513,11 @@ curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
     -d '{"type":"session_close","session_id":"edge-count-limit"}' > /dev/null
 curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
     -d '{"type":"session_close","session_id":"edge-len-100"}' > /dev/null
+curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
+    -d '{"type":"session_close","session_id":"edge-capture-8m"}' > /dev/null
+curl -s -X POST "$DAEMON_URL/event" -H "Content-Type: application/json" \
+    -d '{"type":"session_close","session_id":"edge-capture-9m"}' > /dev/null
+rm -f "$TEST_DIR/capture-8m.json" "$TEST_DIR/capture-9m.json"
 
 # ─────────────────────────────────────────────────────────────
 # L1.7b regression: duplicate hashes inside one session must not inflate refcount

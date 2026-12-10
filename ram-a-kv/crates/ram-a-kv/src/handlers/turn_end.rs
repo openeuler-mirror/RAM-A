@@ -17,7 +17,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::event_registry::{AppContext, EventHandler, EventResult, EventSpec};
-use crate::handlers::actrail_relay::ActrailCapture;
+use crate::handlers::actrail_relay::{
+    capture_within_limit, ActrailCapture, MAX_CAPTURE_PAYLOAD_BYTES,
+};
 
 // Input limits for turn_end chunk_hashes.
 // Each chunk hash is at most 100 bytes (hard-coded). The number of chunks per
@@ -154,11 +156,22 @@ impl EventHandler for TurnEndHandler {
         };
 
         if let (Some(sink), Some(capture)) = (&ctx.actrail_sink, parsed.actrail_capture.clone()) {
-            let session_id = parsed.session_id.clone();
-            let sink = sink.clone();
-            tokio::spawn(async move {
-                sink.forward(capture, &session_id).await;
-            });
+            // The capture payload is bounded independently of the KV payload:
+            // an oversized debug capture is dropped (with a warning) instead of
+            // failing the turn_end or stalling the relay.
+            if capture_within_limit(&capture, MAX_CAPTURE_PAYLOAD_BYTES) {
+                let session_id = parsed.session_id.clone();
+                let sink = sink.clone();
+                tokio::spawn(async move {
+                    sink.forward(capture, &session_id).await;
+                });
+            } else {
+                tracing::warn!(
+                    session_id = %parsed.session_id,
+                    limit = MAX_CAPTURE_PAYLOAD_BYTES,
+                    "actrail capture dropped: payload exceeds limit"
+                );
+            }
         }
 
         EventResult::Ok(json!({
