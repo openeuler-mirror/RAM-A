@@ -6,7 +6,7 @@ mod segments;
 use capacity::Capacity;
 
 use std::{
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -16,28 +16,47 @@ use actrail_kv_artifacts::CapturedRequest;
 use fs2::FileExt;
 use futures_util::future::BoxFuture;
 
-use super::{open_private_file, StoreAccess};
+use super::StoreAccess;
 use crate::{
     filter::capture_time,
-    runtime::{scan_blocking, ScanWriter},
+    runtime::{scan_blocking, schedule_retention, ScanWriter},
     CaptureFilter, CaptureStore, CaptureStream, NdjsonConfig, RetentionConfig, StorageError,
 };
 
 pub use appender::{AppendError, NdjsonAppender};
 use segments::{committed_length, list_segments, repair_tail, scan_segment, Segment, SegmentKey};
 
+/// Initialize this backend before starting its periodic maintenance.
+pub(super) async fn open(
+    config: NdjsonConfig,
+    access: StoreAccess,
+) -> Result<Arc<dyn CaptureStore>, StorageError> {
+    let retention = config.retention_policy();
+    let store =
+        Arc::new(tokio::task::spawn_blocking(move || NdjsonStore::open(config, access)).await??);
+    if let (StoreAccess::ReadWrite, Some(config)) = (access, retention) {
+        schedule_retention(&store, config, NdjsonStore::prune);
+    }
+    Ok(store)
+}
+
+pub(super) async fn open_legacy(path: PathBuf) -> Result<Arc<dyn CaptureStore>, StorageError> {
+    let appender = tokio::task::spawn_blocking(move || NdjsonAppender::open(path)).await??;
+    Ok(Arc::new(appender))
+}
+
 struct Writer {
     _lease: File,
     current: Mutex<Option<Segment>>,
 }
 
-pub(super) struct NdjsonStore {
+struct NdjsonStore {
     config: NdjsonConfig,
     writer: Option<Arc<Writer>>,
 }
 
 impl NdjsonStore {
-    pub(super) fn open(config: NdjsonConfig, access: StoreAccess) -> Result<Self, StorageError> {
+    fn open(config: NdjsonConfig, access: StoreAccess) -> Result<Self, StorageError> {
         let writer = match access {
             StoreAccess::ReadWrite => {
                 fs::create_dir_all(&config.directory)?;
@@ -61,7 +80,7 @@ impl NdjsonStore {
         Ok(store)
     }
 
-    pub(super) fn prune(&self) -> Result<(), StorageError> {
+    fn prune(&self) -> Result<(), StorageError> {
         let _boundary = exclusive_boundary(&self.config.directory)?;
         if let Some(retention) = self.config.retention_policy() {
             let cutoff = retention.cutoff().unix_timestamp();
@@ -228,4 +247,27 @@ impl From<AppendError> for StorageError {
             source: Box::new(error),
         }
     }
+}
+
+fn open_private_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }

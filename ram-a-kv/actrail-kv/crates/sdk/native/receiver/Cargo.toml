@@ -8,8 +8,13 @@ license.workspace = true
 name = "actrail_receiver"
 crate-type = ["cdylib"]
 
+[features]
+default = ["ndjson"]
+ndjson = ["actrail-kv-sdk-runtime/ndjson", "actrail-kv-receiver/ndjson", "actrail-kv-storage/ndjson"]
+sqlite = ["actrail-kv-sdk-runtime/sqlite", "actrail-kv-receiver/sqlite", "actrail-kv-storage/sqlite"]
+
 [dependencies]
-actrail-kv-sdk-runtime = { path = "../runtime" }
+actrail-kv-sdk-runtime = { path = "../runtime", default-features = false }
 actrail-kv-sdk-contracts = { path = "../contracts" }
 actrail-kv-receiver.workspace = true
 serde.workspace = true

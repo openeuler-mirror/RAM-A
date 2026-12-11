@@ -1,21 +1,26 @@
 //! 本 crate 定义采集请求的存储接口并构造本地后端。
+#![deny(unsafe_code)]
 
 mod backends;
 mod config;
 mod filter;
+#[cfg(any(feature = "ndjson", feature = "sqlite"))]
 mod runtime;
 
 use actrail_kv_artifacts::CapturedRequest;
 use futures_util::{future::BoxFuture, stream::BoxStream};
 use thiserror::Error;
 
-pub use backends::{open_legacy_ndjson, open_store, AppendError, NdjsonAppender, StoreAccess};
+pub use backends::{open_legacy_ndjson, open_store, StoreAccess};
+#[cfg(feature = "ndjson")]
+pub use backends::{AppendError, NdjsonAppender};
 pub use config::{
     NdjsonConfig, NdjsonRetentionConfig, SqliteConfig, SqliteRetentionConfig,
     StorageBackendConfigs, StorageBackendKind, StorageConfig, StorageRetentionConfig,
 };
 pub use filter::CaptureFilter;
 
+#[cfg(any(feature = "ndjson", feature = "sqlite"))]
 pub(crate) use config::RetentionConfig;
 
 pub type CaptureStream = BoxStream<'static, Result<CapturedRequest, StorageError>>;
@@ -69,4 +74,12 @@ impl From<storage_contract::StorageConfigError> for StorageError {
             storage_contract::StorageConfigError::Io(error) => Self::Io(error),
         }
     }
+}
+
+/// Internal contract shared with the SQLite plugin; not a Rust dynamic-library ABI.
+#[doc(hidden)]
+#[cfg(feature = "sqlite")]
+pub mod sqlite_plugin {
+    pub use crate::backends::sqlite::abi::*;
+    pub use crate::filter::{capture_time, time_key};
 }

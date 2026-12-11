@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["ndjson"]
+ndjson = ["actrail-kv-storage/ndjson"]
+sqlite = ["actrail-kv-storage/sqlite"]
+
 [dependencies]
 actrail-kv-sdk-contracts = { path = "../contracts" }
 toml-config-fill.workspace = true

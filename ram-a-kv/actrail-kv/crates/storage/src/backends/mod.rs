@@ -1,17 +1,13 @@
-//! 本模块根据配置和读取权限构造采集存储实例。
-
+//! Select a compiled backend; each backend owns initialization and maintenance.
+#[cfg(feature = "ndjson")]
 mod ndjson;
-mod sqlite;
+#[cfg(feature = "sqlite")]
+pub(crate) mod sqlite;
 
-use std::{
-    fs::{File, OpenOptions},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use crate::{config::ResolvedStorageConfig, CaptureStore, StorageConfig, StorageError};
+use std::{path::PathBuf, sync::Arc};
 
-use crate::config::ResolvedStorageConfig;
-use crate::{runtime::schedule_retention, CaptureStore, StorageConfig, StorageError};
-
+#[cfg(feature = "ndjson")]
 pub use ndjson::{AppendError, NdjsonAppender};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,56 +20,35 @@ pub async fn open_store(
     config: StorageConfig,
     access: StoreAccess,
 ) -> Result<Arc<dyn CaptureStore>, StorageError> {
+    #[cfg(not(any(feature = "ndjson", feature = "sqlite")))]
+    let _ = access;
     match config.into_backend()? {
-        ResolvedStorageConfig::Sqlite(config) => {
-            let retention = config.retention_policy();
-            let store = Arc::new(
-                tokio::task::spawn_blocking(move || sqlite::SqliteStore::open(config, access))
-                    .await??,
-            );
-            if let (StoreAccess::ReadWrite, Some(config)) = (access, retention) {
-                schedule_retention(&store, config, sqlite::SqliteStore::prune);
-            }
-            Ok(store)
-        }
-        ResolvedStorageConfig::Ndjson(config) => {
-            let retention = config.retention_policy();
-            let store = Arc::new(
-                tokio::task::spawn_blocking(move || ndjson::NdjsonStore::open(config, access))
-                    .await??,
-            );
-            if let (StoreAccess::ReadWrite, Some(config)) = (access, retention) {
-                schedule_retention(&store, config, ndjson::NdjsonStore::prune);
-            }
-            Ok(store)
-        }
+        #[cfg(feature = "sqlite")]
+        ResolvedStorageConfig::Sqlite(config) => sqlite::open(config, access).await,
+        #[cfg(not(feature = "sqlite"))]
+        ResolvedStorageConfig::Sqlite(_) => Err(disabled("sqlite")),
+        #[cfg(feature = "ndjson")]
+        ResolvedStorageConfig::Ndjson(config) => ndjson::open(config, access).await,
+        #[cfg(not(feature = "ndjson"))]
+        ResolvedStorageConfig::Ndjson(_) => Err(disabled("ndjson")),
     }
 }
 
 pub async fn open_legacy_ndjson(path: PathBuf) -> Result<Arc<dyn CaptureStore>, StorageError> {
-    let appender = tokio::task::spawn_blocking(move || NdjsonAppender::open(path)).await??;
-    Ok(Arc::new(appender))
+    #[cfg(feature = "ndjson")]
+    {
+        ndjson::open_legacy(path).await
+    }
+    #[cfg(not(feature = "ndjson"))]
+    {
+        let _ = path;
+        Err(disabled("ndjson"))
+    }
 }
 
-fn open_private_file(path: &Path) -> std::io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "expected a regular file",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(file)
+#[cfg(not(all(feature = "ndjson", feature = "sqlite")))]
+fn disabled(backend: &str) -> StorageError {
+    StorageError::InvalidConfig(format!(
+        "{backend} backend was not compiled; enable the '{backend}' Cargo feature"
+    ))
 }

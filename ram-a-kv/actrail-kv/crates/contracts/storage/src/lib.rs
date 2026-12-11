@@ -33,12 +33,21 @@ impl Default for StorageConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StorageBackendKind {
-    #[default]
     Sqlite,
     Ndjson,
+}
+
+impl Default for StorageBackendKind {
+    fn default() -> Self {
+        if cfg!(feature = "ndjson") || !cfg!(feature = "sqlite") {
+            Self::Ndjson
+        } else {
+            Self::Sqlite
+        }
+    }
 }
 
 impl toml_config_fill::ConfigField for StorageBackendKind {

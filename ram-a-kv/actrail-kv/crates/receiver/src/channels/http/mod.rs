@@ -15,7 +15,9 @@ use axum::{
 };
 use serde_json::Value;
 
+#[cfg(feature = "ndjson")]
 use crate::config::DEFAULT_MAX_PAYLOAD_BYTES;
+#[cfg(feature = "ndjson")]
 use crate::NdjsonAppender;
 
 const SOURCE_HEADER: &str = "x-actrail-source";
@@ -25,11 +27,13 @@ const AGENT_KEY_HEADER: &str = "x-actrail-agent-key";
 const MODEL_DEPLOYMENT_KEY_HEADER: &str = "x-actrail-model-deployment-key";
 const KV_NAMESPACE_HEADER: &str = "x-actrail-kv-namespace";
 
+#[cfg(feature = "ndjson")]
 pub fn router(appender: Arc<NdjsonAppender>) -> Router {
     router_with_limit(appender, DEFAULT_MAX_PAYLOAD_BYTES)
 }
 
 /// 使用自定义请求体上限构建路由，供配置文件覆盖默认 8 MiB 限制。
+#[cfg(feature = "ndjson")]
 pub fn router_with_limit(appender: Arc<NdjsonAppender>, max_payload_bytes: usize) -> Router {
     router_with_storage(appender, max_payload_bytes)
 }
@@ -152,6 +156,6 @@ fn server_error() -> Response {
         .into_response()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ndjson"))]
 #[path = "../../../../../tests/unit/receiver/http_receiver.rs"]
 mod tests;

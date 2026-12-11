@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "actrail-kv-analyze"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-analyzer",
  "actrail-kv-receiver",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-analyzer"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-artifacts",
  "analysis-contract",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-artifacts"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "analysis-contract",
  "serde",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-export"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-settings",
  "actrail-kv-storage",
@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-receiver"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-artifacts",
  "actrail-kv-storage",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-receiver-bin"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-receiver",
  "actrail-kv-settings",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-report"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-reporter",
  "actrail-kv-settings",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-reporter"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-artifacts",
  "analysis-contract",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-sdk"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-sdk-contracts",
  "analysis-contract",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-sdk-analyzer"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-analyzer",
  "actrail-kv-sdk-contracts",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-sdk-contracts"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-sdk-receiver"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-receiver",
  "actrail-kv-sdk-contracts",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-sdk-reporter"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-reporter",
  "actrail-kv-sdk-contracts",
@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-sdk-runtime"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-sdk-contracts",
  "actrail-kv-settings",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-settings"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "fs2",
@@ -216,12 +216,13 @@ dependencies = [
 
 [[package]]
 name = "actrail-kv-storage"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "actrail-kv-artifacts",
  "fs2",
  "futures-util",
- "rusqlite",
+ "libc",
+ "libloading",
  "same-file",
  "serde",
  "serde_json",
@@ -234,8 +235,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "actrail-kv-storage-sqlite"
+version = "0.2.4"
+dependencies = [
+ "actrail-kv-artifacts",
+ "actrail-kv-storage",
+ "futures-util",
+ "rusqlite",
+ "serde_json",
+ "storage-contract",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "toml-config-fill",
+]
+
+[[package]]
 name = "analysis-contract"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "serde",
@@ -1029,7 +1047,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "report-contract"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde",
  "toml-config-fill",
@@ -1225,7 +1243,7 @@ dependencies = [
 
 [[package]]
 name = "storage-contract"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "same-file",
  "serde",
@@ -1359,9 +1377,9 @@ dependencies = [
 
 [[package]]
 name = "toml-config-fill"
-version = "0.1.0"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b73547f217e20b83dbed9b0cf619f1e5a31d28e83de9fd7493e7d18ee721f460"
+checksum = "42d8bd48d9b56b349cfc596a256387ed7e48093e478e8c4d6f4de0e4bc05c5a3"
 dependencies = [
  "serde",
  "tempfile",
@@ -1373,9 +1391,9 @@ dependencies = [
 
 [[package]]
 name = "toml-config-fill-derive"
-version = "0.1.0"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce1915f7dba3c81d70060d46a3ce63ff402a2bc4b3d90cfbf170a515f48f75de"
+checksum = "85d1ba0093bc8b7ea786e813b699e4671062cd5344e752da1dc8a9b1bed3562f"
 dependencies = [
  "proc-macro2",
  "quote",

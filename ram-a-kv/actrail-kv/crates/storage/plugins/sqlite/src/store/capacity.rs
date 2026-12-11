@@ -1,5 +1,6 @@
 //! Tracks retained JSON bytes and evicts the oldest rows within the caller's transaction.
-use crate::{SqliteConfig, StorageError};
+use crate::error::Error;
+use actrail_kv_storage::{SqliteConfig, StorageError};
 use rusqlite::{params, Connection};
 
 pub(super) struct Capacity {
@@ -37,11 +38,7 @@ impl Capacity {
         ")
     }
 
-    pub(super) fn reserve(
-        &self,
-        connection: &Connection,
-        incoming: u64,
-    ) -> Result<(), StorageError> {
+    pub(super) fn reserve(&self, connection: &Connection, incoming: u64) -> Result<(), Error> {
         let target = self
             .limit
             .checked_sub(incoming)
