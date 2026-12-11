@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["ndjson"]
+ndjson = []
+sqlite = []
+
 [dependencies]
 toml-config-fill.workspace = true
 serde.workspace = true

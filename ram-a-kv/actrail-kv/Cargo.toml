@@ -6,6 +6,7 @@ members = [
     "crates/contracts/storage",
     "crates/artifacts",
     "crates/storage",
+    "crates/storage/plugins/sqlite",
     "crates/settings",
     "crates/receiver",
     "crates/analyzer",
@@ -23,19 +24,19 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 license = "MulanPSL-2.0"
 
 [workspace.dependencies]
-storage-contract = { path = "crates/contracts/storage" }
+storage-contract = { default-features = false, path = "crates/contracts/storage" }
 report-contract = { path = "crates/contracts/report" }
 analysis-contract = { path = "crates/contracts/analysis" }
 toml-config-fill = "0.1.3"
 actrail-kv-artifacts = { path = "crates/artifacts" }
-actrail-kv-storage = { path = "crates/storage" }
+actrail-kv-storage = { default-features = false, path = "crates/storage" }
 actrail-kv-settings = { path = "crates/settings" }
-actrail-kv-receiver = { path = "crates/receiver" }
+actrail-kv-receiver = { default-features = false, path = "crates/receiver" }
 actrail-kv-analyzer = { path = "crates/analyzer" }
 actrail-kv-reporter = { path = "crates/reporter" }
 anyhow = "1.0"

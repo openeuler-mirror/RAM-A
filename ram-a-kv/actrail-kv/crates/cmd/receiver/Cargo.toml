@@ -8,6 +8,11 @@ license.workspace = true
 name = "actrail-kv-receiver"
 path = "src/main.rs"
 
+[features]
+default = ["ndjson"]
+ndjson = ["actrail-kv-receiver/ndjson", "actrail-kv-storage/ndjson"]
+sqlite = ["actrail-kv-receiver/sqlite", "actrail-kv-storage/sqlite"]
+
 [dependencies]
 toml-config-fill.workspace = true
 actrail-kv-settings.workspace = true

@@ -5,6 +5,9 @@ pub mod config;
 pub mod contracts;
 mod service;
 
+#[cfg(feature = "ndjson")]
 pub use actrail_kv_storage::{AppendError, NdjsonAppender};
-pub use channels::http::{router, router_with_limit, router_with_storage};
+pub use channels::http::router_with_storage;
+#[cfg(feature = "ndjson")]
+pub use channels::http::{router, router_with_limit};
 pub use config::ReceiverConfig;

@@ -1,0 +1,43 @@
+# SQLite 后端插件，动态共享系统 SQLite 的锁状态。
+[package]
+name = "actrail-kv-storage-sqlite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "actrail_kv_storage_sqlite"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+ndjson = ["actrail-kv-storage/ndjson"]
+sqlite = ["dep:rusqlite", "actrail-kv-storage/sqlite"]
+
+[dependencies]
+actrail-kv-storage.workspace = true
+actrail-kv-artifacts.workspace = true
+storage-contract.workspace = true
+rusqlite = { version = "0.43", default-features = false, optional = true }
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dev-dependencies]
+toml-config-fill.workspace = true
+tempfile.workspace = true
+futures-util.workspace = true
+time.workspace = true
+tokio.workspace = true
+
+[[test]]
+name = "backends"
+path = "../../../../tests/integration/storage/backends.rs"
+required-features = ["ndjson", "sqlite"]
+
+[[test]]
+name = "capacity"
+path = "../../../../tests/integration/storage/capacity.rs"
+required-features = ["ndjson", "sqlite"]

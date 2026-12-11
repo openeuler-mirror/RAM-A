@@ -2,7 +2,6 @@
 
 use time::{
     format_description::well_known::Rfc3339, macros::format_description, Date, OffsetDateTime,
-    UtcOffset,
 };
 
 use crate::StorageError;
@@ -57,6 +56,7 @@ impl CaptureFilter {
         self.until
     }
 
+    #[cfg(feature = "ndjson")]
     pub(crate) fn start(&self, retention_cutoff: Option<OffsetDateTime>) -> Option<OffsetDateTime> {
         self.from.max(retention_cutoff)
     }
@@ -73,12 +73,14 @@ fn parse_bound(value: &str) -> Result<OffsetDateTime, StorageError> {
         })
 }
 
-pub(crate) fn capture_time(value: &str) -> Result<OffsetDateTime, StorageError> {
+#[cfg(any(feature = "ndjson", feature = "sqlite"))]
+pub fn capture_time(value: &str) -> Result<OffsetDateTime, StorageError> {
     OffsetDateTime::parse(value, &Rfc3339).map_err(|_| StorageError::InvalidTime(value.into()))
 }
 
-pub(crate) fn time_key(value: OffsetDateTime) -> Result<String, StorageError> {
-    if let Some(utc) = value.checked_to_offset(UtcOffset::UTC) {
+#[cfg(feature = "sqlite")]
+pub fn time_key(value: OffsetDateTime) -> Result<String, StorageError> {
+    if let Some(utc) = value.checked_to_offset(time::UtcOffset::UTC) {
         if (0..=9999).contains(&utc.year()) {
             return utc
                 .format(format_description!(

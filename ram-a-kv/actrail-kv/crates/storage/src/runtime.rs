@@ -28,6 +28,7 @@ impl ScanWriter {
         self.rows.blocking_send(record).is_ok()
     }
 
+    #[cfg(feature = "ndjson")]
     pub(crate) fn is_closed(&self) -> bool {
         self.rows.is_closed()
     }

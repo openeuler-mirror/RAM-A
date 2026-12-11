@@ -5,14 +5,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["ndjson"]
+ndjson = ["storage-contract/ndjson", "dep:fs2"]
+sqlite = ["storage-contract/sqlite", "dep:libloading", "dep:libc"]
+
 [dependencies]
 storage-contract.workspace = true
 toml-config-fill.workspace = true
 actrail-kv-artifacts.workspace = true
-fs2 = "0.4"
+fs2 = { version = "0.4", optional = true }
 futures-util.workspace = true
-# Native libraries must share one SQLite runtime and its process-wide file locks.
-rusqlite = { version = "0.43", default-features = false }
+libloading = { version = "0.8", optional = true }
+libc = { version = "0.2", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -23,13 +28,10 @@ tokio.workspace = true
 [target.'cfg(not(unix))'.dependencies]
 same-file.workspace = true
 
-[[test]]
-name = "backends"
-path = "../../tests/integration/storage/backends.rs"
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
 
-[[test]]
-name = "capacity"
-path = "../../tests/integration/storage/capacity.rs"
-
-[lints]
-workspace = true
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

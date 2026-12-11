@@ -8,8 +8,13 @@ license.workspace = true
 name = "actrail_reporter"
 crate-type = ["cdylib"]
 
+[features]
+default = ["ndjson"]
+ndjson = ["actrail-kv-sdk-runtime/ndjson"]
+sqlite = ["actrail-kv-sdk-runtime/sqlite"]
+
 [dependencies]
-actrail-kv-sdk-runtime = { path = "../runtime" }
+actrail-kv-sdk-runtime = { path = "../runtime", default-features = false }
 actrail-kv-sdk-contracts = { path = "../contracts" }
 actrail-kv-reporter.workspace = true
 serde.workspace = true

@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["ndjson"]
+ndjson = ["storage-contract/ndjson"]
+sqlite = ["storage-contract/sqlite"]
+
 [dependencies]
 analysis-contract.workspace = true
 report-contract.workspace = true
@@ -23,6 +28,7 @@ unsafe_op_in_unsafe_fn = "deny"
 [[test]]
 name = "native"
 path = "../../../tests/integration/sdk/native.rs"
+required-features = ["ndjson"]
 
 [[example]]
 name = "sdk_probe"
@@ -31,7 +37,9 @@ path = "examples/sdk_probe.rs"
 [[test]]
 name = "default_settings"
 path = "../../../tests/integration/sdk/default_settings.rs"
+required-features = ["ndjson"]
 
 [[test]]
 name = "concurrency"
 path = "../../../tests/integration/sdk/concurrency.rs"
+required-features = ["sqlite"]
