@@ -21,11 +21,10 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import tempfile
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +38,14 @@ DAEMON_CANDIDATES = (
     REPO_ROOT.parent / "target" / "release" / "ram-a-kv",
     REPO_ROOT.parent / "target" / "debug" / "ram-a-kv",
 )
+# In-process actrail-kv receiver loaded by the daemon (`actrail_sdk_lib`).
+RECEIVER_CANDIDATES = (
+    Path(os.environ.get("ACTRAIL_RECEIVER_LIB") or ""),
+    REPO_ROOT.parent / "actrail-kv" / "target" / "release" / "libactrail_receiver.so",
+    REPO_ROOT.parent / "actrail-kv" / "target" / "debug" / "libactrail_receiver.so",
+    Path("/usr/lib/actrail-kv/libactrail_receiver.so"),
+    Path("/usr/lib64/actrail-kv/libactrail_receiver.so"),
+)
 
 
 def require(condition: bool, message: object) -> None:
@@ -48,6 +55,13 @@ def require(condition: bool, message: object) -> None:
 
 def resolve_daemon_binary() -> Path | None:
     for candidate in DAEMON_CANDIDATES:
+        if candidate and candidate.is_file():
+            return candidate
+    return None
+
+
+def resolve_actrail_receiver_lib() -> Path | None:
+    for candidate in RECEIVER_CANDIDATES:
         if candidate and candidate.is_file():
             return candidate
     return None
@@ -82,66 +96,25 @@ class LoggingTransport(httpx.HTTPTransport):
         return super().handle_request(request)
 
 
-class MockReceiver:
-    """actrail-kv receiver stand-in: POST /requests collects the payload."""
-
-    def __init__(self) -> None:
-        self.records: list[dict[str, Any]] = []
-        self.headers: list[dict[str, str]] = []
-
-        def do_post(handler):
-            length = int(handler.headers.get("Content-Length", 0))
-            body = handler.rfile.read(length)
-            self.records.append(json.loads(body))
-            self.headers.append({k: v for k, v in handler.headers.items()
-                                 if k.lower().startswith("x-actrail-")})
-            payload = json.dumps({"ok": True}).encode()
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/json")
-            handler.send_header("Content-Length", str(len(payload)))
-            handler.end_headers()
-            handler.wfile.write(payload)
-            handler.wfile.flush()
-
-        def do_get(handler):
-            payload = json.dumps({"ok": True}).encode()
-            handler.send_response(200)
-            handler.send_header("Content-Length", str(len(payload)))
-            handler.end_headers()
-            handler.wfile.write(payload)
-            handler.wfile.flush()
-
-        def log_message(self, *_args):
-            pass
-
-        self.handler_type = type("Handler", (BaseHTTPRequestHandler,), {
-            "log_message": log_message,
-            "do_POST": do_post,
-            "do_GET": do_get,
-        })
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), self.handler_type)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-
-    def start(self) -> str:
-        self.thread.start()
-        return f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def stop(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-
-
 class TestDaemon:
-    """Run RAM-A in an isolated temp dir with actrail relay to a receiver."""
+    """Run RAM-A in an isolated temp dir with the in-process actrail receiver."""
 
-    def __init__(self, binary: Path, receiver_url: str) -> None:
+    def __init__(self, binary: Path, receiver_lib: Path) -> None:
         self.binary = binary
         self.tmp = tempfile.TemporaryDirectory(prefix="ram-a-middleware-test-")
         self.tmpdir = Path(self.tmp.name)
+        self.home = self.tmpdir / "home"
+        self.capture_path = self.tmpdir / "received-events.jsonl"
+        settings = self.home / ".actrail" / "actrail-kv" / "settings.toml"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(
+            "[storage]\nbackend = \"sqlite\"\n\n[storage.retention]\n"
+            "max_age_seconds = 604800\nmax_size_bytes = 268435456\n",
+            encoding="utf-8",
+        )
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.log_path = self.tmpdir / "daemon.log"
-        self.capture_path = self.tmpdir / "received-events.jsonl"
         self.proc: subprocess.Popen[bytes] | None = None
         self.log_handle: Any = None
         config = "\n".join((
@@ -149,7 +122,7 @@ class TestDaemon:
             "noop_backend = true",
             f'session_store_path = "{self.tmpdir / "sessions.db"}"',
             f'test_capture_path = "{self.capture_path}"',
-            f'actrail_receiver_url = "{receiver_url}"',
+            f'actrail_sdk_lib = {json.dumps(str(receiver_lib))}',
             "actrail_model_deployment_key = \"deepseek\"",
             "actrail_kv_namespace = \"default\"",
             "",
@@ -159,6 +132,7 @@ class TestDaemon:
     def start(self) -> None:
         env = dict(os.environ)
         env["RAM_A_KV_CONFIG"] = str(self.tmpdir / "config.toml")
+        env["HOME"] = str(self.home)
         self.log_handle = self.log_path.open("wb")
         self.proc = subprocess.Popen(
             [str(self.binary)], cwd=self.tmpdir, env=env,
@@ -190,6 +164,32 @@ class TestDaemon:
             if line.strip():
                 records.append(json.loads(line))
         return records
+
+    def captures(self) -> list[dict[str, Any]]:
+        """Records written by libactrail_receiver.so into captures.sqlite."""
+        database = self.home / ".actrail" / "actrail-kv" / "captures.sqlite"
+        if not database.is_file():
+            return []
+        connection = sqlite3.connect(str(database))
+        try:
+            rows = connection.execute(
+                "SELECT record FROM captures ORDER BY id"
+            ).fetchall()
+        except sqlite3.Error:
+            return []  # schema not created yet while the receiver initializes
+        finally:
+            connection.close()
+        return [json.loads(row[0]) for row in rows]
+
+    def wait_for_captures(self, count: int = 1,
+                          timeout: float = 5.0) -> list[dict[str, Any]]:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            records = self.captures()
+            if len(records) >= count:
+                return records
+            time.sleep(0.05)
+        return self.captures()
 
     def stop(self) -> None:
         proc, self.proc = self.proc, None

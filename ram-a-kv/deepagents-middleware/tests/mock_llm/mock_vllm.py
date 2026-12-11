@@ -46,7 +46,7 @@ def mock_vllm(log_path):
                     'role': 'assistant', 'content': f'mock reply {turn}'
                 }, 'finish_reason': 'stop'}],
                 'usage': {'prompt_tokens': 5, 'completion_tokens': 3, 'total_tokens': 8},
-                'kv_transfer_params': {'ucm_block_ids': block_ids, 'prefech_rank': 3},
+                'kv_transfer_params': {'hash_keys': block_ids, 'prefech_rank': 3},
             }
             exchanges.append({'request': request, 'response': response})
             with log_path.open('a', encoding='utf-8') as log:

@@ -107,7 +107,9 @@ def chat(url, model, prompt, max_tokens, timeout, session_id=None) -> dict:
         "id": d.get("id"),
         "elapsed_s": elapsed,
         "prompt_tokens": d["usage"]["prompt_tokens"],
-        "block_ids": kt.get("ucm_block_ids") or [],
+        # 引擎新版本字段名为 hash_keys；保留 ucm_block_ids 回退，兼容未升级的
+        # UCM 后端（两者都出现在 kv_transfer_params 里）。
+        "block_ids": kt.get("hash_keys") or kt.get("ucm_block_ids") or [],
         "rank": kt.get("prefetch_rank"),
     }
 
@@ -220,7 +222,7 @@ def measure(args, prompt, expect_rank, label, log_file, sid=None):
         f = wait_fawa(log_file, s["id"], args.log_wait_tries, args.log_wait_s)
         hbm = f.get("hbm")
         if hbm is None and not s["block_ids"] and s["rank"] is None:
-            # 既无 FAWA 行、响应里也没有 UCM 句柄(ucm_block_ids/prefetch_rank)
+            # 既无 FAWA 行、响应里也没有 UCM 句柄(hash_keys/prefetch_rank)
             # = 该请求根本没经过 UCM 外部缓存:典型原因是整段 KV 已命中该 rank 的
             # HBM(vLLM 本地 prefix cache 先命中,connector 未被调用)。
             # 这种样本既无法确认介质来源,也不该计入冷/热耗时 -> 换 sid 重试
@@ -375,7 +377,7 @@ def prepare_pool(args, log_file) -> int:
         s = chat(args.vllm_url, args.model, build_prompt(args.flush_tokens, probe_nonce),
                  args.max_tokens, args.timeout, session_id=f"pool-{probe_nonce}")
         if not s["block_ids"]:
-            print("[FAIL] 预放前缀未返回 ucm_block_ids(prompt 太短?)")
+            print("[FAIL] 预放前缀未返回 hash_keys(prompt 太短?)")
             return 1
         probe = {"nonce": probe_nonce, "prompt_tokens": s["prompt_tokens"],
                  "blocks": len(s["block_ids"]),
@@ -703,7 +705,7 @@ def main() -> int:
             s = chat(args.vllm_url, args.model, prompt, args.max_tokens, args.timeout,
                      session_id=sid)
             if not s["block_ids"]:
-                print(f"[FAIL] {name} 未返回 ucm_block_ids(prompt < dump 阈值?)")
+                print(f"[FAIL] {name} 未返回 hash_keys(prompt < dump 阈值?)")
                 return 1
             prefixes.append({"name": name, "len": L, "prompt": prompt, "sid": sid, "dump": s})
             print(f"    {name:<9} {s['prompt_tokens']:>7} tok / {len(s['block_ids']):>5} blocks"

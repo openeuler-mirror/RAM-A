@@ -311,7 +311,7 @@ class _KvResponseChatOpenAI(_KvStreamTimingMixin, ChatOpenAI):
     """ChatOpenAI subclass timed through the streaming path (see the mixin).
 
     Provider-owned KV fields (``kv_transfer_params``, top-level SSE fields such
-    as ``ucm_block_ids``) are preserved on both response paths so the existing
+    as ``hash_keys``) are preserved on both response paths so the existing
     RAM-A KV coordination keeps working: the non-streaming path returns a whole
     ``ChatCompletion`` (``_create_chat_result``), while the streaming path
     converts chunk by chunk (``_convert_chunk_to_generation_chunk``) and the

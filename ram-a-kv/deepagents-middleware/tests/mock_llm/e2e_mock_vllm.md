@@ -19,7 +19,7 @@ PYTHON_BIN=python bash tests/run_e2e_mock_vllm.sh --async
 ## 字段来源
 
 - 测试侧 `AgentRequestIds` 模拟应用已有的请求 ID 生产者，先把 `test-agent-request-1/2` 放入模型请求，再进入 RAM-A Middleware。此类只存在于测试中。
-- mock vLLM 生成独立 completion ID，返回 `ucm_block_ids` 与 `prefech_rank: 3`。它也接受不带 request_id 的请求。
+- mock vLLM 生成独立 completion ID，返回 `hash_keys` 与 `prefech_rank: 3`。它也接受不带 request_id 的请求。
 - 第一轮返回 1～28、第二轮返回 2～29 的 32-hex 句柄；两轮重合 27 个。生产代码不生成这些句柄。
 
 ## 验收检查

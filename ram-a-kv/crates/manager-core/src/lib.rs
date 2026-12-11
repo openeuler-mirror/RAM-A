@@ -21,7 +21,7 @@ pub mod manager;
 pub mod map;
 
 // Re-exported core types for the daemon layer.
-pub use backend::{BackendQueryResult, BackendResult, KvCacheBackend};
+pub use backend::{BackendQueryResult, BackendResult, KvCacheBackend, PrefetchRoute};
 pub use config::KvCacheConfig;
 pub use error::{KvCacheError, ManagerResult};
 pub use manager::KvCacheManager;
